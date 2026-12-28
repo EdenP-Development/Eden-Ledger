@@ -83,6 +83,19 @@ public final class LedgerChecks {
         bad(()->new Plan(d("2026-01-01"),0L,List.of(utility),List.of(new Adjustment("utility",d("2026-01-30"),d("2026-02-02"),100,false,false))));
         bad(()->new Adjustment("utility",d("2026-01-31"),d("2026-02-02"),100,true,true));
         eq(forecast(new Plan(changed.openingDate,changed.openingCents,changed.entries),YearMonth.of(2026,1)).expenses,10000L);
+        // Recorded payment history follows actual payment date and never counts estimates.
+        List<PaymentMonth> history=paymentHistory(changed,"utility",YearMonth.of(2026,3),3);
+        eq(history.size(),3);eq(history.get(0).cents,null);eq(history.get(1).cents,13500L);
+        eq(history.get(1).paymentCount,1);eq(history.get(2).cents,null);
+        eq(paymentHistory(sameDay,"utility",YearMonth.of(2026,2),2).get(1).cents,null);
+        Adjustment paidSecond=new Adjustment("utility",d("2026-02-28"),d("2026-02-28"),10500,false,true);
+        Plan twoPaid=new Plan(changed.openingDate,changed.openingCents,changed.entries,List.of(moved,paidSecond));
+        PaymentMonth combined=paymentHistory(twoPaid,"utility",YearMonth.of(2026,2),1).get(0);
+        eq(combined.cents,24000L);eq(combined.paymentCount,2);
+        eq(paymentHistory(changed,"utility",YearMonth.of(2000,1),12).size(),1);
+        bad(()->paymentHistory(changed,"pay",YearMonth.of(2026,2),6));
+        bad(()->paymentHistory(changed,"unknown",YearMonth.of(2026,2),6));
+        bad(()->paymentHistory(changed,"utility",YearMonth.of(2026,2),13));
         System.out.println("Ledger checks passed");
     }
     public static void main(String[] args){run();}

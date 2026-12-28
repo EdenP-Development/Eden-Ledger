@@ -210,6 +210,7 @@ private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Mo
     var occurrence by remember { mutableStateOf<Event?>(null) }
     var opening by remember { mutableStateOf(false) }
     var delete by remember { mutableStateOf<Entry?>(null) }
+    var history by remember { mutableStateOf<Entry?>(null) }
     var schedules by remember { mutableStateOf(false) }
     var details by remember { mutableStateOf(false) }
     var viewMode by remember { mutableStateOf("List") }
@@ -438,6 +439,8 @@ private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Mo
                             }
                             Text(e.date.toString()+" · "+e.repeat.label()+(if(e.estimated)" · Estimate" else ""),style=MaterialTheme.typography.bodySmall)
                             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
+                                if(e.direction==Direction.EXPENSE)TextButton(onClick={history=e},enabled=!busy,
+                                    modifier=Modifier.semantics{contentDescription="History for "+e.name}){Text("History")}
                                 TextButton(onClick={edit=e},enabled=!busy){Text("Edit")}
                                 TextButton(onClick={delete=e},enabled=!busy){Text("Delete",color=colors.error)}
                             }
@@ -467,6 +470,7 @@ private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Mo
             occurrence=null
         }
     }
+    history?.let { bill -> BillHistoryDialog(plan,bill,minOf(month,YearMonth.now()),{history=null}) }
     if(opening) OpeningDialog(plan,{opening=false}){d,c->
         save(Plan(d,c,plan.entries,plan.adjustments));opening=false
     }
@@ -663,4 +667,51 @@ private fun LedgerCalendar(month:YearMonth,selected:LocalDate,groups:Map<LocalDa
         }
     },confirmButton={TextButton(onClick=confirm){Text("Replace current plan")}},
         dismissButton={TextButton(onClick=close){Text("Cancel")}})
+}
+
+@Composable private fun BillHistoryDialog(plan:Plan,bill:Entry,end:YearMonth,close:()->Unit){
+    var months by remember(bill.id){mutableIntStateOf(6)}
+    val data=remember(plan,bill.id,end,months){Ledger.paymentHistory(plan,bill.id,end,months)}
+    val recorded=data.mapNotNull{it.cents}
+    val total=recorded.sum()
+    val max=recorded.maxOrNull() ?: 0L
+    val colors=MaterialTheme.colorScheme
+    val shortMonth=remember{DateTimeFormatter.ofPattern("MMM yyyy",Locale.US)}
+    AlertDialog(onDismissRequest=close,title={Text(bill.name+" history")},text={
+        Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
+            Text("Recorded payments only · through "+end.format(monthFormat),style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                FilterChip(selected=months==6,onClick={months=6},label={Text("6 months")})
+                FilterChip(selected=months==12,onClick={months=12},label={Text("12 months")})
+            }
+            if(recorded.isNotEmpty()){
+                Text("Recorded total",style=MaterialTheme.typography.labelMedium)
+                Text(money(total),style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.SemiBold,color=colors.primary)
+                Summary("Average recorded month",money((total+recorded.size/2)/recorded.size))
+                Summary("Highest recorded month",money(max))
+                HorizontalDivider()
+            }else{
+                Text("No recorded payments in this period. Mark a bill paid and enter its actual amount and date to build its history.",style=MaterialTheme.typography.bodyMedium)
+            }
+            data.forEach { point ->
+                val cents=point.cents
+                Column(verticalArrangement=Arrangement.spacedBy(3.dp),
+                    modifier=Modifier.fillMaxWidth().semantics(mergeDescendants=true){
+                        contentDescription=point.month.format(shortMonth)+": "+(if(cents==null)"No recorded payment" else money(cents))
+                    }){
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+                        Text(point.month.format(shortMonth),style=MaterialTheme.typography.bodySmall,fontWeight=FontWeight.Medium)
+                        Text(if(cents==null)"No record" else money(cents),style=MaterialTheme.typography.bodySmall,
+                            color=if(cents==null)colors.onSurfaceVariant else colors.onSurface)
+                    }
+                    if(cents!=null && max>0){
+                        Box(Modifier.fillMaxWidth().height(9.dp).clip(RoundedCornerShape(6.dp)).background(colors.surfaceVariant)){
+                            Box(Modifier.fillMaxWidth((cents.toDouble()/max.toDouble()).toFloat().coerceIn(0f,1f)).fillMaxHeight().background(colors.primary))
+                        }
+                    }
+                }
+            }
+            Text("Missing months are not counted as zero. Estimates and unpaid bills are excluded.",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+        }
+    },confirmButton={TextButton(onClick=close){Text("Close")}})
 }

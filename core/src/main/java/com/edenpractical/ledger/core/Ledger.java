@@ -127,6 +127,35 @@ public final class Ledger {
           .thenComparing(e->e.entry.id));
         return result;
     }
+    /** Recorded settled amounts by actual payment date. A missing month is not a zero-dollar bill. */
+    public static final class PaymentMonth {
+        public final YearMonth month;
+        public final Long cents;
+        public final int paymentCount;
+        PaymentMonth(YearMonth month,Long cents,int paymentCount){
+            this.month=month;this.cents=cents;this.paymentCount=paymentCount;
+        }
+    }
+    public static List<PaymentMonth> paymentHistory(Plan plan,String entryId,YearMonth end,int months){
+        if(plan==null||entryId==null||end==null||months<1||months>12||!validDate(end.atEndOfMonth())||
+           plan.entries.stream().noneMatch(e->e.id.equals(entryId)&&e.direction==Direction.EXPENSE))
+            throw new IllegalArgumentException("Invalid payment history range or bill");
+        YearMonth first=end.minusMonths(months-1);
+        if(first.isBefore(YearMonth.from(MIN_DATE)))first=YearMonth.from(MIN_DATE);
+        Map<YearMonth,Long> totals=new HashMap<>();
+        Map<YearMonth,Integer> counts=new HashMap<>();
+        for(Adjustment a:plan.adjustments){
+            if(!a.entryId.equals(entryId)||!a.settled)continue;
+            YearMonth m=YearMonth.from(a.date);
+            if(m.isBefore(first)||m.isAfter(end))continue;
+            totals.merge(m,a.cents,Math::addExact);
+            counts.merge(m,1,Integer::sum);
+        }
+        List<PaymentMonth> result=new ArrayList<>();
+        for(YearMonth m=first;!m.isAfter(end);m=m.plusMonths(1))
+            result.add(new PaymentMonth(m,totals.get(m),counts.getOrDefault(m,0)));
+        return Collections.unmodifiableList(result);
+    }
     /** Resolve every override exactly once, including moves into or out of the requested range. */
     public static List<Event> events(Plan plan,LocalDate from,LocalDate through){
         List<Event> result=events(plan.entries,from,through);
