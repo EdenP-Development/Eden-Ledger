@@ -33,6 +33,11 @@ internal fun paymentAppName(context:Context,pkg:String):String =
     try{val pm=context.packageManager;pm.getApplicationLabel(pm.getApplicationInfo(pkg,0)).toString().ifBlank{pkg}}
     catch(_:Exception){pkg}
 
+internal fun paymentAppDescription(context:Context,pkg:String):String{
+    val label=paymentAppName(context,pkg)
+    return if(label==pkg)pkg else "$label · $pkg"
+}
+
 internal fun launchPaymentApp(context:Context,pkg:String):Boolean{
     return try{
         val safe=Ledger.paymentApp(pkg) ?: return false

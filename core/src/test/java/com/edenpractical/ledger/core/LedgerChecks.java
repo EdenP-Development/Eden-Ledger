@@ -138,6 +138,7 @@ public final class LedgerChecks {
         eq(appLinked.paymentAppPackage,"com.example.billing");
         eq(forecast(new Plan(d("2026-01-01"),10000L,List.of(appLinked)),YearMonth.of(2026,1)).expenses,5000L);
         bad(()->new Entry("income-app","Synthetic income",d("2026-01-01"),5000,Direction.INCOME,Repeat.MONTHLY,false,null,"com.example.billing"));
+        FinancialReportChecks.main(new String[0]);
         System.out.println("Ledger checks passed");
     }
     public static void main(String[] args){run();}

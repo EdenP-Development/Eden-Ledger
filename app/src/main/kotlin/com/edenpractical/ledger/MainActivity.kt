@@ -64,6 +64,58 @@ class MainActivity : ComponentActivity() {
     private var backupMenu by mutableStateOf(false)
     private var restoreReview by mutableStateOf<Plan?>(null)
     private var notice by mutableStateOf<String?>(null)
+    private var reportMonth by mutableStateOf<YearMonth?>(null)
+    private var reportPreview by mutableStateOf<FinancialReport.Snapshot?>(null)
+    private var pendingReport:ReportDocument?=null
+    private val createReportJson=registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri->writeReport(uri,ReportFormat.JSON)}
+    private val createReportText=registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")){uri->writeReport(uri,ReportFormat.TEXT)}
+    private fun prepareReport(data:Plan,first:YearMonth,last:YearMonth,details:Boolean){
+        if(busy||!writable)return
+        busy=true;status="Preparing report…"
+        StorageQueue.worker.execute{
+            val result=runCatching{FinancialReport.build(data,first,last,LocalDate.now(),details)}.getOrNull()
+            runOnUiThread{if(!isDestroyed){
+                busy=false;status="Stored on this device"
+                reportPreview=result
+                if(result==null)notice="Could not prepare report. Try a shorter range."
+            }}
+        }
+    }
+    private fun exportReport(snapshot:FinancialReport.Snapshot,format:ReportFormat){
+        if(busy||!writable)return
+        busy=true;status="Preparing export…"
+        StorageQueue.worker.execute{
+            val document=runCatching{ReportCodec.document(snapshot,format)}.getOrNull()
+            runOnUiThread{if(!isDestroyed){
+                busy=false;status="Stored on this device"
+                if(document==null)notice="Report could not be generated. Try fewer months or omit bill details."
+                else{
+                    pendingReport=document
+                    try{if(format==ReportFormat.JSON)createReportJson.launch(document.filename)else createReportText.launch(document.filename)}
+                    catch(_:Exception){pendingReport=null;notice="Could not open the file picker."}
+                }
+            }}
+        }
+    }
+    private fun writeReport(uri:Uri?,format:ReportFormat){
+        val document=pendingReport;pendingReport=null
+        if(uri==null)return
+        if(document==null||document.format!=format||busy){notice="Report export was not completed. Your plan was unchanged.";return}
+        busy=true;status="Saving report…"
+        StorageQueue.worker.execute{
+            val ok=try{
+                val bytes=document.content.toByteArray(Charsets.UTF_8)
+                checkNotNull(contentResolver.openOutputStream(uri,"wt")).use{it.write(bytes)}
+                val read=checkNotNull(contentResolver.openInputStream(uri)).use{readImportText(it,MAX_REPORT_BYTES)}
+                read==document.content
+            }catch(_:Exception){false}
+            runOnUiThread{if(!isDestroyed){
+                busy=false;status="Stored on this device"
+                reportPreview=null
+                notice=if(ok)"Report saved and verified. Review the file before sharing." else "Report could not be verified. The file may be incomplete. Your plan was unchanged."
+            }}
+        }
+    }
     private val createBackup=registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")){ uri ->
         val current=plan
         if(uri!=null && current!=null && writable && !busy){
@@ -151,7 +203,9 @@ class MainActivity : ComponentActivity() {
                     else {
                         LedgerScreen(data, busy || !writable, status, Modifier.padding(padding), {save(it)},
                             {chooseImport.launch(arrayOf("application/json","text/plain","application/octet-stream"))},
-                            {backupMenu=true})
+                            {backupMenu=true}, {selectedMonth->reportMonth=selectedMonth})
+                        reportMonth?.let{initial->ReportOptionsDialog(initial,{reportMonth=null}){first,last,details->reportMonth=null;prepareReport(data,first,last,details)}}
+                        reportPreview?.let{snapshot->ReportPreviewDialog(snapshot,busy,{reportPreview=null}){format->exportReport(snapshot,format)}}
                         if(backupMenu) BackupMenu({backupMenu=false},
                             {backupMenu=false;createBackup.launch("Eden-Ledger-"+LocalDate.now()+".json")},
                             {backupMenu=false;chooseRestore.launch(arrayOf("application/json","text/plain","application/octet-stream"))},
@@ -162,7 +216,7 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         notice?.let { message ->
-                            AlertDialog(onDismissRequest={notice=null},title={Text("Backups")},
+                            AlertDialog(onDismissRequest={notice=null},title={Text("Eden Ledger")},
                                 text={Text(message)},confirmButton={TextButton(onClick={notice=null}){Text("OK")}})
                         }
                         importReview?.let { review ->
@@ -206,7 +260,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Modifier, save: (Plan)->Unit, openImport: ()->Unit, openBackups: ()->Unit) {
+private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Modifier, save: (Plan)->Unit, openImport: ()->Unit, openBackups: ()->Unit, openReport: (YearMonth)->Unit) {
     var month by remember { mutableStateOf(YearMonth.now()) }
     var add by remember { mutableStateOf<Direction?>(null) }
     var edit by remember { mutableStateOf<Entry?>(null) }
@@ -432,6 +486,7 @@ private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Mo
                         OutlinedButton(onClick=openImport,enabled=!busy){Text("Import plan")}
                         OutlinedButton(onClick=openBackups,enabled=!busy){Text("Backups")}
                     }
+                    OutlinedButton(onClick={openReport(month)},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text("Financial report")}
                 }
                 if(plan.entries.isEmpty()) item {Text("No schedules yet. Add one below.")}
                 items(plan.entries.sortedWith(compareBy({it.date},{it.name})),key={"template:"+it.id}){e->
@@ -516,7 +571,7 @@ private fun occurrenceStatus(event:Event)=when {
                 OutlinedButton(onClick={
                     if(!launchPaymentApp(context,pkg))error="This app is unavailable. Use the payment website if saved."
                 },modifier=Modifier.fillMaxWidth()){Text("Open payment app")}
-                Text(paymentAppName(context,pkg)+" · "+pkg,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(paymentAppDescription(context,pkg),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
             event.entry.paymentUrl?.let { link ->
                 OutlinedButton(onClick={
@@ -616,7 +671,7 @@ private fun occurrenceStatus(event:Event)=when {
                 if(direction==Direction.EXPENSE){
                     OutlinedButton(onClick={chooseApp=true},modifier=Modifier.fillMaxWidth()){Text(if(paymentApp==null)"Choose payment app (optional)" else "Change payment app")}
                     paymentApp?.let { pkg ->
-                        Text(paymentAppName(context,pkg)+" · "+pkg,style=MaterialTheme.typography.bodySmall)
+                        Text(paymentAppDescription(context,pkg),style=MaterialTheme.typography.bodySmall)
                         TextButton(onClick={paymentApp=null}){Text("Remove payment app")}
                     }
                     OutlinedTextField(paymentUrl,{paymentUrl=it},label={Text("Payment website (optional)")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Uri))
