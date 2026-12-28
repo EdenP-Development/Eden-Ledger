@@ -52,7 +52,8 @@ jobs:
           for name in ('timeline.png','schedules.png','add-bill.png'):
               p=Path('qa/visual')/name
               data=p.read_bytes()
-              if len(data)<10000 or data[:8]!=b'\\x89PNG\\r\\n\\x1a\\n':
+              print(name,'bytes',len(data),'header',data[:8].hex(),flush=True)
+              if len(data)<10000 or data[:8]!=bytes.fromhex('89504e470d0a1a0a'):
                   raise SystemExit(f'invalid capture {name}')
               w,h=struct.unpack('>II',data[16:24])
               if w<400 or h<600: raise SystemExit(f'invalid dimensions {name}: {w}x{h}')

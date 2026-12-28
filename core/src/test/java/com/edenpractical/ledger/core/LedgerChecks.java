@@ -40,6 +40,26 @@ public final class LedgerChecks {
         bad(()->e("bad","2026-01-01",-1,Direction.EXPENSE,Repeat.ONCE));
         bad(()->e("bad","2026-01-01",MAX_CENTS+1,Direction.EXPENSE,Repeat.ONCE));
         bad(()->e("bad","1900-01-01",1,Direction.EXPENSE,Repeat.ONCE));
+        List<PayPeriod> periods=payPeriods(jan,YearMonth.of(2026,1));
+        eq(periods.size(),6);
+        eq(periods.get(0).startsWithPayday,false);
+        eq(periods.get(0).expenses,1200L);eq(periods.get(0).closing,-700L);
+        eq(periods.get(0).nextPayday,d("2026-01-01"));
+        eq(periods.get(1).opening,-700L);eq(periods.get(1).income,1000L);
+        eq(periods.get(5).closing,jan.closing);
+        eq(periods.get(5).end,d("2026-01-31"));eq(periods.get(5).nextPayday,null);
+        Entry second=e("other","2026-01-01",200,Direction.INCOME,Repeat.ONCE);
+        Forecast starting=forecast(new Plan(d("2026-01-01"),50L,List.of(weekly,second)),YearMonth.of(2026,1));
+        List<PayPeriod> coalesced=payPeriods(starting,YearMonth.of(2026,1));
+        eq(coalesced.size(),5);eq(coalesced.get(0).income,1200L);
+        Forecast blank=forecast(new Plan(d("2026-01-01"),null,List.of()),YearMonth.of(2026,1));
+        List<PayPeriod> empty=payPeriods(blank,YearMonth.of(2026,1));
+        eq(empty.size(),1);eq(empty.get(0).closing,null);eq(empty.get(0).income,0L);
+        eq(periods.stream().mapToLong(p->p.income).sum(),jan.income);
+        eq(periods.stream().mapToLong(p->p.expenses).sum(),jan.expenses);
+        List<PayPeriod> anchored=payPeriods(midAnchor,YearMonth.of(2026,1));
+        eq(anchored.get(0).closing,-50L);eq(anchored.get(1).opening,-50L);
+        eq(anchored.get(1).closing,150L);
         System.out.println("Ledger checks passed");
     }
     public static void main(String[] args){run();}

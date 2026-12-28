@@ -92,6 +92,54 @@ public final class Ledger {
           .thenComparing(e->e.entry.id));
         return result;
     }
+    /** Month-clipped funding windows; a new income date starts the next window.
+     * Same-day expenses belong to the preceding window, consistent with forecast ordering.
+     * These are planned funding windows, not actual employer payroll periods. */
+    public static final class PayPeriod {
+        public final LocalDate start, end, nextPayday;
+        public final boolean startsWithPayday;
+        public final long income, expenses;
+        public final Long opening, closing;
+        PayPeriod(LocalDate start,LocalDate end,LocalDate nextPayday,boolean startsWithPayday,
+                  long income,long expenses,Long opening,Long closing) {
+            this.start=start;this.end=end;this.nextPayday=nextPayday;this.startsWithPayday=startsWithPayday;
+            this.income=income;this.expenses=expenses;this.opening=opening;this.closing=closing;
+        }
+    }
+
+    public static List<PayPeriod> payPeriods(Forecast forecast,YearMonth month) {
+        LocalDate first=month.atDay(1),last=month.atEndOfMonth();
+        if(!validDate(first)||!validDate(last))throw new IllegalArgumentException("Invalid month");
+        List<PayPeriod> periods=new ArrayList<>();
+        LocalDate start=first;
+        boolean hasPayday=false,hasLines=false;
+        long income=0,expenses=0;
+        Long opening=forecast.opening,closing=opening;
+        for(Line line:forecast.lines) {
+            Event event=line.event;
+            if(event.date.isBefore(first)||event.date.isAfter(last))throw new IllegalArgumentException("Forecast month mismatch");
+            boolean deposit=event.entry.direction==Direction.INCOME;
+            if(deposit&&(!hasPayday||!event.date.equals(start))) {
+                // The forecast may establish an opening anchor since the last line.
+                if(line.balance!=null)closing=Math.subtractExact(line.balance,event.delta());
+                // Suppress an empty leading segment if the first event is income on the first day.
+                if(hasLines||start.isBefore(event.date)) {
+                    periods.add(new PayPeriod(start,event.date,event.date,hasPayday,income,expenses,opening,closing));
+                }
+                start=event.date;
+                opening=closing;
+                income=0;expenses=0;
+                hasPayday=true;
+            }
+            if(deposit)income=Math.addExact(income,event.entry.cents);
+            else expenses=Math.addExact(expenses,event.entry.cents);
+            hasLines=true;
+            closing=line.balance;
+        }
+        periods.add(new PayPeriod(start,last,null,hasPayday,income,expenses,opening,forecast.closing));
+        return Collections.unmodifiableList(periods);
+    }
+
     public static Forecast forecast(Plan plan,YearMonth month){
         LocalDate first=month.atDay(1), last=month.atEndOfMonth();
         if(!validDate(first)||!validDate(last))throw new IllegalArgumentException("Invalid month");
