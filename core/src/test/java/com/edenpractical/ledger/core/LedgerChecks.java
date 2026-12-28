@@ -150,6 +150,7 @@ public final class LedgerChecks {
         bad(()->new Entry("invalid-offset","Synthetic pay",d("2027-01-07"),1000,Direction.INCOME,Repeat.WEEKLY,true,null,null,4));
         FinancialReportChecks.main(new String[0]);
         HistoryChecks.main(new String[0]);
+        WidgetSummaryChecks.main(new String[0]);
         System.out.println("Ledger checks passed");
     }
     public static void main(String[] args){run();}

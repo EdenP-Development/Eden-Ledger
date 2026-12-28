@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/payday_root" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:background="@drawable/ledger_widget_background" android:padding="12dp">
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#F0F6F2" android:textSize="12sp" android:text="Next expected payday" />
+    <TextView android:id="@+id/payday_date" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#B7EFC8" android:textStyle="bold" android:textSize="21sp" android:ellipsize="end" android:maxLines="1" android:text="Open Eden Ledger" />
+    <TextView android:id="@+id/payday_countdown" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#D2E1D7" android:textSize="12sp" android:maxLines="2" />
+    <TextView android:id="@+id/payday_projection" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#F0F6F2" android:textSize="12sp" android:maxLines="1" />
+    <TextView android:id="@+id/payday_amount" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#B7EFC8" android:textSize="13sp" android:textStyle="bold" android:maxLines="1" android:visibility="gone" />
+</LinearLayout>

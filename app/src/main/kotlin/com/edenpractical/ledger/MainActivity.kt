@@ -58,6 +58,15 @@ private data class CalendarRequest(val date:LocalDate,val sequence:Int)
 class MainActivity : ComponentActivity() {
     private var calendarRequest by mutableStateOf<CalendarRequest?>(null)
     private var calendarSequence=0
+    private var widgetSettings by mutableStateOf<WidgetPrivacy?>(null)
+    private fun updateWidgetPrivacy(value:WidgetPrivacy){
+        WidgetPrivacy.save(applicationContext,value)
+        widgetSettings=null
+        StorageQueue.worker.execute{
+            val read=planStore(filesDir).read()
+            SummaryWidgets.refresh(applicationContext,if(read.status==ReadStatus.OK||read.status==ReadStatus.EMPTY)read.value else null)
+        }
+    }
     private fun readCalendarIntent(intent:Intent?){
         val uri=intent?.data ?: return
         if(uri.scheme!="edenledger"||uri.host!="calendar"||uri.pathSegments.size!=1)return
@@ -212,6 +221,7 @@ class MainActivity : ComponentActivity() {
         StorageQueue.worker.execute {
             val read = planStore(directory).read()
             runCatching{LedgerCalendarWidget.refresh(applicationContext,if(read.status==ReadStatus.OK||read.status==ReadStatus.EMPTY)read.value else null)}
+            runCatching{SummaryWidgets.refresh(applicationContext,if(read.status==ReadStatus.OK||read.status==ReadStatus.EMPTY)read.value else null)}
             runOnUiThread {
                 if(!isDestroyed) {
                     writable = read.status == ReadStatus.OK || read.status == ReadStatus.EMPTY
@@ -230,7 +240,8 @@ class MainActivity : ComponentActivity() {
                     else {
                         LedgerScreen(data, busy || !writable, status, Modifier.padding(padding), {save(it)},
                             {chooseImport.launch(arrayOf("application/json","text/plain","application/octet-stream"))},
-                            {backupMenu=true}, {selectedMonth->reportMonth=selectedMonth}, {chooseHistoryImport.launch(arrayOf("application/json","text/plain","application/octet-stream"))},calendarRequest)
+                            {backupMenu=true}, {selectedMonth->reportMonth=selectedMonth}, {chooseHistoryImport.launch(arrayOf("application/json","text/plain","application/octet-stream"))},calendarRequest,{widgetSettings=WidgetPrivacy.read(applicationContext)})
+                        widgetSettings?.let{value->WidgetOptionsDialog(value,{widgetSettings=null},{updateWidgetPrivacy(it)})}
                         reportMonth?.let{initial->ReportOptionsDialog(initial,{reportMonth=null}){first,last,details->reportMonth=null;prepareReport(data,first,last,details)}}
                         reportPreview?.let{snapshot->ReportPreviewDialog(snapshot,busy,{reportPreview=null}){format->exportReport(snapshot,format)}}
                         if(backupMenu) BackupMenu({backupMenu=false},
@@ -275,6 +286,7 @@ class MainActivity : ComponentActivity() {
             val result=if(restoring)restorePlan(directory,next) else store.write(next)
             val read=store.read()
             runCatching{LedgerCalendarWidget.refresh(applicationContext,if(read.status==ReadStatus.OK||read.status==ReadStatus.EMPTY)read.value else null)}
+            runCatching{SummaryWidgets.refresh(applicationContext,if(read.status==ReadStatus.OK||read.status==ReadStatus.EMPTY)read.value else null)}
             runOnUiThread {
                 if(!isDestroyed) {
                     busy=false
@@ -293,7 +305,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Modifier, save: (Plan)->Unit, openImport: ()->Unit, openBackups: ()->Unit, openReport: (YearMonth)->Unit, openHistoryImport:()->Unit,calendarRequest:CalendarRequest?) {
+private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Modifier, save: (Plan)->Unit, openImport: ()->Unit, openBackups: ()->Unit, openReport: (YearMonth)->Unit, openHistoryImport:()->Unit,calendarRequest:CalendarRequest?,openWidgets:()->Unit) {
     var month by remember { mutableStateOf(YearMonth.now()) }
     var add by remember { mutableStateOf<Direction?>(null) }
     var edit by remember { mutableStateOf<Entry?>(null) }
@@ -520,7 +532,10 @@ private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Mo
                 }
             } else {
                 item {
-                    Text("Manage schedules",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold)
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                        Text("Manage schedules",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
+                        TextButton(onClick=openWidgets){Text("Widgets")}
+                    }
                     Text("Edit recurring bills or income in one place. Tap a timeline item to edit just that occurrence.",style=MaterialTheme.typography.bodyMedium,color=colors.onSurfaceVariant)
                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick=openImport,enabled=!busy){Text("Import plan")}
