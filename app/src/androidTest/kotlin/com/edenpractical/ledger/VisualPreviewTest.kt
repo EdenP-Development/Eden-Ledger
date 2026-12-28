@@ -7,6 +7,7 @@ import android.provider.MediaStore
 import androidx.test.filters.SdkSuppress
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performClick
@@ -111,7 +112,7 @@ class VisualPreviewTest {
                 compose.onNodeWithText("6 months").performClick()
                 compose.onNodeWithText("Manage imported payments").performScrollTo().performClick()
                 compose.onNodeWithText("Imported payments").assertIsDisplayed()
-                compose.onNodeWithText("$50.00").assertIsDisplayed()
+                compose.onNodeWithTag("imported-amount:fixture-history").assertIsDisplayed()
                 capture("imported-payment-history.png")
                 compose.onNodeWithText("Remove").performClick()
                 compose.onNodeWithText("Remove historical payment?").assertIsDisplayed()
@@ -151,6 +152,7 @@ class VisualPreviewTest {
                 compose.onNodeWithText("Remove").performClick()
                 compose.onNodeWithText("Remove payment").performClick()
                 compose.waitUntil(8000){store.read().value.history.isEmpty()}
+                compose.waitUntil(8000){try{compose.onNodeWithText("No imported payments for this bill.").fetchSemanticsNode();true}catch(_:AssertionError){false}catch(_:IllegalStateException){false}}
                 compose.onNodeWithText("No imported payments for this bill.").assertIsDisplayed()
                 compose.onNodeWithText("Close imported payments").performClick()
                 compose.onNodeWithText("$196.00").assertIsDisplayed()

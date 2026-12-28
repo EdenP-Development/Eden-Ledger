@@ -43,6 +43,7 @@ public final class Ledger {
         public final Repeat repeat;
         public final boolean estimated;
         public final String paymentUrl, paymentAppPackage;
+        public final int officialPaydayOffset; // days after expected deposit; weekly/biweekly only
         public Entry(String id,String name,LocalDate date,long cents,Direction direction,Repeat repeat,boolean estimated) {
             this(id,name,date,cents,direction,repeat,estimated,null);
         }
@@ -50,6 +51,12 @@ public final class Ledger {
             this(id,name,date,cents,direction,repeat,estimated,paymentUrl,null);
         }
         public Entry(String id,String name,LocalDate date,long cents,Direction direction,Repeat repeat,boolean estimated,String paymentUrl,String paymentAppPackage) {
+            this(id,name,date,cents,direction,repeat,estimated,paymentUrl,paymentAppPackage,0);
+        }
+        public Entry(String id,String name,LocalDate date,long cents,Direction direction,Repeat repeat,boolean estimated,String paymentUrl,String paymentAppPackage,int officialPaydayOffset) {
+            if(officialPaydayOffset<0||officialPaydayOffset>3||(officialPaydayOffset>0&&(direction!=Direction.INCOME||(repeat!=Repeat.WEEKLY&&repeat!=Repeat.BIWEEKLY)||!validDate(date)||!validDate(date.plusDays(officialPaydayOffset)))))
+                throw new IllegalArgumentException("Invalid early deposit offset");
+            this.officialPaydayOffset=officialPaydayOffset;
             if(id==null||id.trim().isEmpty()||id.length()>80||name==null||name.trim().isEmpty()||name.length()>100||
                !validDate(date)||cents<=0||cents>MAX_CENTS||direction==null||repeat==null)
                 throw new IllegalArgumentException("Invalid entry");
@@ -226,6 +233,21 @@ public final class Ledger {
           .thenComparingInt(e->e.entry.direction==Direction.EXPENSE?0:1)
           .thenComparing(e->e.entry.id));
         return result;
+    }
+    /** Original official payday markers, not extra transactions. Actual deposit edits do not move them. */
+    public static Map<LocalDate,Integer> officialPaydays(Plan plan,YearMonth month){
+        LocalDate first=month.atDay(1),last=month.atEndOfMonth();
+        if(!validDate(first)||!validDate(last))throw new IllegalArgumentException("Invalid month");
+        LocalDate before=first.minusDays(3);
+        if(before.isBefore(MIN_DATE))before=MIN_DATE;
+        Map<LocalDate,Integer> result=new HashMap<>();
+        List<Entry> early=new ArrayList<>();
+        for(Entry e:plan.entries)if(e.officialPaydayOffset>0)early.add(e);
+        for(Event e:events(early,before,last)){
+            LocalDate official=e.originalDate.plusDays(e.entry.officialPaydayOffset);
+            if(!official.isBefore(first)&&!official.isAfter(last))result.merge(official,1,Integer::sum);
+        }
+        return Collections.unmodifiableMap(result);
     }
     /** Recorded settled amounts by actual payment date. A missing month is not a zero-dollar bill. */
     public static final class PaymentMonth {

@@ -138,6 +138,16 @@ public final class LedgerChecks {
         eq(appLinked.paymentAppPackage,"com.example.billing");
         eq(forecast(new Plan(d("2026-01-01"),10000L,List.of(appLinked)),YearMonth.of(2026,1)).expenses,5000L);
         bad(()->new Entry("income-app","Synthetic income",d("2026-01-01"),5000,Direction.INCOME,Repeat.MONTHLY,false,null,"com.example.billing"));
+        Entry early=new Entry("early","Synthetic pay",d("2026-12-31"),1000,Direction.INCOME,Repeat.WEEKLY,true,null,null,1);
+        Plan earlyPlan=new Plan(d("2026-12-31"),0L,List.of(early));
+        eq(officialPaydays(earlyPlan,YearMonth.of(2027,1)).keySet(),Set.of(d("2027-01-01"),d("2027-01-08"),d("2027-01-15"),d("2027-01-22"),d("2027-01-29")));
+        eq(forecast(earlyPlan,YearMonth.of(2027,1)).income,4000L);
+        Plan movedPay=new Plan(d("2026-12-31"),0L,List.of(early),List.of(new Adjustment(early.id,d("2026-12-31"),d("2027-01-01"),1000,false,true)));
+        eq(forecast(movedPay,YearMonth.of(2027,1)).income,5000L);
+        eq(officialPaydays(movedPay,YearMonth.of(2027,1)),officialPaydays(earlyPlan,YearMonth.of(2027,1)));
+        bad(()->new Entry("bill-offset","Synthetic bill",d("2027-01-07"),1000,Direction.EXPENSE,Repeat.WEEKLY,true,null,null,1));
+        bad(()->new Entry("monthly-offset","Synthetic pay",d("2027-01-07"),1000,Direction.INCOME,Repeat.MONTHLY,true,null,null,1));
+        bad(()->new Entry("invalid-offset","Synthetic pay",d("2027-01-07"),1000,Direction.INCOME,Repeat.WEEKLY,true,null,null,4));
         FinancialReportChecks.main(new String[0]);
         HistoryChecks.main(new String[0]);
         System.out.println("Ledger checks passed");

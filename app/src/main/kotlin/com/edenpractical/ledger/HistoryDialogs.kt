@@ -7,6 +7,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.edenpractical.ledger.core.Ledger.HistoricalPayment
 import java.math.BigDecimal
@@ -47,7 +48,7 @@ private fun historicalMoney(cents:Long)=NumberFormat.getCurrencyInstance(Locale.
         else LazyColumn(Modifier.fillMaxWidth().heightIn(max=320.dp)){
             items(payments.sortedByDescending{it.date},key={it.id}){p->
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
-                    Column(Modifier.weight(1f)){Text(p.date.toString());Text(historicalMoney(p.cents),style=MaterialTheme.typography.bodySmall)}
+                    Column(Modifier.weight(1f)){Text(p.date.toString());Text(historicalMoney(p.cents),modifier=Modifier.testTag("imported-amount:"+p.id),style=MaterialTheme.typography.bodySmall)}
                     TextButton(onClick={pending=p},enabled=!busy){Text("Remove")}
                 }
                 HorizontalDivider()

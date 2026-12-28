@@ -54,7 +54,21 @@ private fun parseCents(text: String, allowNegative: Boolean): Long {
 private fun amountText(cents: Long?) = cents?.let { BigDecimal.valueOf(it,2).toPlainString() } ?: ""
 private fun Repeat.label() = name.lowercase().replaceFirstChar { it.uppercase() }
 
+private data class CalendarRequest(val date:LocalDate,val sequence:Int)
 class MainActivity : ComponentActivity() {
+    private var calendarRequest by mutableStateOf<CalendarRequest?>(null)
+    private var calendarSequence=0
+    private fun readCalendarIntent(intent:Intent?){
+        val uri=intent?.data ?: return
+        if(uri.scheme!="edenledger"||uri.host!="calendar"||uri.pathSegments.size!=1)return
+        val date=runCatching{LocalDate.parse(uri.pathSegments.single())}.getOrNull() ?: return
+        if(Ledger.validDate(date))calendarRequest=CalendarRequest(date,++calendarSequence)
+    }
+    override fun onNewIntent(intent:Intent){
+        super.onNewIntent(intent)
+        setIntent(intent)
+        readCalendarIntent(intent)
+    }
     private var plan by mutableStateOf<Plan?>(null)
     private var busy by mutableStateOf(true)
     private var writable by mutableStateOf(false)
@@ -193,9 +207,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        readCalendarIntent(intent)
         val directory = filesDir
         StorageQueue.worker.execute {
             val read = planStore(directory).read()
+            runCatching{LedgerCalendarWidget.refresh(applicationContext,if(read.status==ReadStatus.OK||read.status==ReadStatus.EMPTY)read.value else null)}
             runOnUiThread {
                 if(!isDestroyed) {
                     writable = read.status == ReadStatus.OK || read.status == ReadStatus.EMPTY
@@ -214,7 +230,7 @@ class MainActivity : ComponentActivity() {
                     else {
                         LedgerScreen(data, busy || !writable, status, Modifier.padding(padding), {save(it)},
                             {chooseImport.launch(arrayOf("application/json","text/plain","application/octet-stream"))},
-                            {backupMenu=true}, {selectedMonth->reportMonth=selectedMonth}, {chooseHistoryImport.launch(arrayOf("application/json","text/plain","application/octet-stream"))})
+                            {backupMenu=true}, {selectedMonth->reportMonth=selectedMonth}, {chooseHistoryImport.launch(arrayOf("application/json","text/plain","application/octet-stream"))},calendarRequest)
                         reportMonth?.let{initial->ReportOptionsDialog(initial,{reportMonth=null}){first,last,details->reportMonth=null;prepareReport(data,first,last,details)}}
                         reportPreview?.let{snapshot->ReportPreviewDialog(snapshot,busy,{reportPreview=null}){format->exportReport(snapshot,format)}}
                         if(backupMenu) BackupMenu({backupMenu=false},
@@ -258,6 +274,7 @@ class MainActivity : ComponentActivity() {
             val store=planStore(directory)
             val result=if(restoring)restorePlan(directory,next) else store.write(next)
             val read=store.read()
+            runCatching{LedgerCalendarWidget.refresh(applicationContext,if(read.status==ReadStatus.OK||read.status==ReadStatus.EMPTY)read.value else null)}
             runOnUiThread {
                 if(!isDestroyed) {
                     busy=false
@@ -276,7 +293,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Modifier, save: (Plan)->Unit, openImport: ()->Unit, openBackups: ()->Unit, openReport: (YearMonth)->Unit, openHistoryImport:()->Unit) {
+private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Modifier, save: (Plan)->Unit, openImport: ()->Unit, openBackups: ()->Unit, openReport: (YearMonth)->Unit, openHistoryImport:()->Unit,calendarRequest:CalendarRequest?) {
     var month by remember { mutableStateOf(YearMonth.now()) }
     var add by remember { mutableStateOf<Direction?>(null) }
     var edit by remember { mutableStateOf<Entry?>(null) }
@@ -289,7 +306,12 @@ private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Mo
     var details by remember { mutableStateOf(false) }
     var viewMode by remember { mutableStateOf("List") }
     var viewMenu by remember { mutableStateOf(false) }
-    var selectedDay by remember(month) { mutableStateOf(if(month==YearMonth.now()) LocalDate.now() else month.atDay(1)) }
+    var selectedDay by remember { mutableStateOf(LocalDate.now()) }
+    fun switchMonth(target:YearMonth){month=target;selectedDay=if(target==YearMonth.now())LocalDate.now() else target.atDay(1)}
+    LaunchedEffect(calendarRequest){
+        calendarRequest?.let{request->month=YearMonth.from(request.date);selectedDay=request.date;viewMode="Calendar";schedules=false}
+    }
+    val officialPaydays=remember(plan,month){Ledger.officialPaydays(plan,month)}
     val forecast=remember(plan,month){ Ledger.forecast(plan,month) }
     val colors=MaterialTheme.colorScheme
     val groups=remember(forecast){forecast.lines.groupBy{it.event.date}}
@@ -313,13 +335,13 @@ private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Mo
             if(!schedules) {
                 item {
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){
-                        TextButton(onClick={month=month.minusMonths(1)},enabled=month.year>2000||month.monthValue>1,
+                        TextButton(onClick={switchMonth(month.minusMonths(1))},enabled=month.year>2000||month.monthValue>1,
                             modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Previous month"}) {
                             Text("‹",style=MaterialTheme.typography.headlineSmall)
                         }
                         Text(month.format(monthFormat),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold,
                             modifier=Modifier.weight(1f),textAlign=TextAlign.Center)
-                        TextButton(onClick={month=month.plusMonths(1)},enabled=month.year<2100||month.monthValue<12,
+                        TextButton(onClick={switchMonth(month.plusMonths(1))},enabled=month.year<2100||month.monthValue<12,
                             modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Next month"}) {
                             Text("›",style=MaterialTheme.typography.headlineSmall)
                         }
@@ -470,8 +492,9 @@ private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Mo
                         forecast.firstShortfall?.let{Text("Possible shortfall "+it.format(dateFormat),color=colors.error,style=MaterialTheme.typography.bodySmall)}
                     }
                     if(viewMode=="Calendar") item {
-                        LedgerCalendar(month,selectedDay,groups){selectedDay=it}
+                        LedgerCalendar(month,selectedDay,groups,officialPaydays){selectedDay=it}
                         Text(selectedDay.format(dayFormat),style=MaterialTheme.typography.titleMedium,modifier=Modifier.padding(top=12.dp))
+                        if((officialPaydays[selectedDay]?:0)>0)Text("Official payday · expected deposit may have been earlier",style=MaterialTheme.typography.bodySmall)
                     }
                     val visibleGroups=if(viewMode=="Calendar")groups.filterKeys{it==selectedDay} else groups
                     if(visibleGroups.isEmpty())item{Text(if(viewMode=="Calendar")"Nothing scheduled on this date." else "Nothing scheduled this month.",style=MaterialTheme.typography.bodyMedium)}
@@ -517,6 +540,7 @@ private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Mo
                                 Text((if(e.direction==Direction.INCOME)"+" else "−")+money(e.cents),style=MaterialTheme.typography.titleMedium)
                             }
                             Text(e.date.toString()+" · "+e.repeat.label()+(if(e.estimated)" · Estimate" else ""),style=MaterialTheme.typography.bodySmall)
+                            if(e.officialPaydayOffset>0)Text("Expected "+e.date.dayOfWeek.name.lowercase()+" · Official "+e.date.plusDays(e.officialPaydayOffset.toLong()).dayOfWeek.name.lowercase(),style=MaterialTheme.typography.bodySmall)
                             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
                                 if(e.direction==Direction.EXPENSE)TextButton(onClick={history=e},enabled=!busy,
                                     modifier=Modifier.semantics{contentDescription="History for "+e.name}){Text("History")}
@@ -587,6 +611,7 @@ private fun occurrenceStatus(event:Event)=when {
     AlertDialog(onDismissRequest=close,title={Text(event.entry.name)},text={
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text("This occurrence only · Originally "+event.originalDate.format(dateFormat),style=MaterialTheme.typography.bodySmall)
+            if(event.entry.officialPaydayOffset>0)Text("Official payday: "+event.originalDate.plusDays(event.entry.officialPaydayOffset.toLong()).format(dateFormat)+" · adjust deposit date if needed",style=MaterialTheme.typography.bodySmall)
             if(event.entry.repeat!=Repeat.ONCE)Text("Other recurring dates and amounts stay unchanged.",style=MaterialTheme.typography.bodySmall)
             event.entry.paymentAppPackage?.let { pkg ->
                 OutlinedButton(onClick={
@@ -672,6 +697,8 @@ private fun occurrenceStatus(event:Event)=when {
     var amount by remember{mutableStateOf(amountText(old?.cents))}
     var date by remember{mutableStateOf((old?.date ?: defaultDate).toString())}
     var repeat by remember{mutableStateOf(old?.repeat ?: Repeat.ONCE)}
+    var paydayOffset by remember{mutableStateOf(old?.officialPaydayOffset ?: 0)}
+    var paydayMenu by remember{mutableStateOf(false)}
     var estimated by remember{mutableStateOf(old?.estimated ?: true)}
     var menu by remember{mutableStateOf(false)}
     var error by remember{mutableStateOf("")}
@@ -681,11 +708,23 @@ private fun occurrenceStatus(event:Event)=when {
                 if(old!=null && old.repeat!=Repeat.ONCE) Text("Editing changes the entire projected schedule.")
                 OutlinedTextField(name,{name=it},label={Text("Name")},singleLine=true)
                 OutlinedTextField(amount,{amount=it},label={Text("Amount ($)")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
-                OutlinedTextField(date,{date=it},label={Text("Date (YYYY-MM-DD)")},singleLine=true)
+                OutlinedTextField(date,{date=it},label={Text(if(direction==Direction.INCOME)"Expected deposit (YYYY-MM-DD)" else "Date (YYYY-MM-DD)")},singleLine=true)
                 Box {
                     OutlinedButton(onClick={menu=true}){Text("Repeats: "+repeat.label())}
                     DropdownMenu(expanded=menu,onDismissRequest={menu=false}){
-                        Repeat.values().forEach { v->DropdownMenuItem(text={Text(v.label())},onClick={repeat=v;menu=false}) }
+                        Repeat.values().forEach { v->DropdownMenuItem(text={Text(v.label())},onClick={repeat=v;if(v!=Repeat.WEEKLY&&v!=Repeat.BIWEEKLY)paydayOffset=0;menu=false}) }
+                    }
+                }
+                if(direction==Direction.INCOME&&(repeat==Repeat.WEEKLY||repeat==Repeat.BIWEEKLY)){
+                    Box{
+                        OutlinedButton(onClick={paydayMenu=true}){Text(if(paydayOffset==0)"No early deposit" else "Deposit $paydayOffset day(s) early")}
+                        DropdownMenu(expanded=paydayMenu,onDismissRequest={paydayMenu=false}){
+                            (0..3).forEach{n->DropdownMenuItem(text={Text(if(n==0)"Same as official payday" else "$n day(s) before official payday")},onClick={paydayOffset=n;paydayMenu=false})}
+                        }
+                    }
+                    if(paydayOffset>0){
+                        val official=runCatching{LocalDate.parse(date).plusDays(paydayOffset.toLong())}.getOrNull()
+                        Text("Official payday: "+(official?.format(dateFormat)?:"enter expected deposit date")+". Forecast uses expected deposit; update the occurrence if it arrives late.",style=MaterialTheme.typography.bodySmall)
                     }
                 }
                 Row { Checkbox(checked=estimated,onCheckedChange={estimated=it});Text("Estimated amount",Modifier.padding(top=12.dp)) }
@@ -702,7 +741,7 @@ private fun occurrenceStatus(event:Event)=when {
             }
         },
         confirmButton={TextButton(onClick={
-            try{submit(Entry(old?.id ?: UUID.randomUUID().toString(),name,LocalDate.parse(date),parseCents(amount,false),direction,repeat,estimated,paymentUrl,paymentApp))}
+            try{submit(Entry(old?.id ?: UUID.randomUUID().toString(),name,LocalDate.parse(date),parseCents(amount,false),direction,repeat,estimated,paymentUrl,paymentApp,paydayOffset))}
             catch(ex:Exception){error=if((ex.message?.startsWith("Reset individual")==true||ex.message?.startsWith("Historical payment")==true)) ex.message.orEmpty() else "Enter a valid name, date, positive amount and optional payment shortcuts."}
         }){Text("Save")}},
         dismissButton={TextButton(onClick=close){Text("Cancel")}})
@@ -744,6 +783,7 @@ private fun ImportReviewDialog(preview:ImportPreview,close:()->Unit,submit:(List
                             Text(row.label,style=MaterialTheme.typography.titleSmall)
                             Text(if(entry!=null) "${entry.direction.name.lowercase()} · ${money(entry.cents)} · ${entry.date} · ${entry.repeat.label()}"+(if(entry.estimated)" · Estimate" else "") else row.reason.orEmpty(),
                                 style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                            if(entry!=null&&entry.officialPaydayOffset>0)Text("Official payday "+entry.officialPaydayOffset+" day(s) after expected deposit",style=MaterialTheme.typography.bodySmall)
                             entry?.paymentUrl?.let{ Text("Payment website: "+it,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant) }
                             entry?.paymentAppPackage?.let{ Text("Payment app: "+it,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant) }
                         }
@@ -758,7 +798,7 @@ private fun ImportReviewDialog(preview:ImportPreview,close:()->Unit,submit:(List
 }
 
 @Composable
-private fun LedgerCalendar(month:YearMonth,selected:LocalDate,groups:Map<LocalDate,List<Line>>,onSelect:(LocalDate)->Unit){
+private fun LedgerCalendar(month:YearMonth,selected:LocalDate,groups:Map<LocalDate,List<Line>>,officialPaydays:Map<LocalDate,Int>,onSelect:(LocalDate)->Unit){
     val colors=MaterialTheme.colorScheme
     val offset=month.atDay(1).dayOfWeek.value%7
     val rows=(offset+month.lengthOfMonth()+6)/7
@@ -777,20 +817,22 @@ private fun LedgerCalendar(month:YearMonth,selected:LocalDate,groups:Map<LocalDa
                         val inc=lines.count{it.event.entry.direction==Direction.INCOME}
                         val exp=lines.size-inc
                         val active=date==selected
+                        val official=officialPaydays[date]?:0
                         Surface(Modifier.weight(1f).heightIn(min=54.dp).clickable{onSelect(date)}.semantics{
-                            contentDescription="${date}, ${inc} income, ${exp} bills"+(if(active)", selected" else "")
+                            contentDescription="${date}, ${inc} income, ${exp} bills"+(if(official>0)", official payday" else "")+(if(active)", selected" else "")
                         },shape=RoundedCornerShape(8.dp),color=if(active)colors.primaryContainer else colors.surfaceVariant.copy(alpha=.5f)){
                             Column(Modifier.padding(vertical=4.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
                                 Text(day.toString(),style=MaterialTheme.typography.bodyMedium,fontWeight=if(active)FontWeight.Bold else FontWeight.Normal)
                                 if(inc>0)Text("+$inc",style=MaterialTheme.typography.labelSmall,color=colors.primary)
                                 if(exp>0)Text("−$exp",style=MaterialTheme.typography.labelSmall,color=colors.onSurfaceVariant)
+                                if(official>0)Text("O",style=MaterialTheme.typography.labelSmall,color=colors.primary)
                             }
                         }
                     }
                 }
             }
         }
-        Text("+ Income events · − Bill events",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+        Text(if(officialPaydays.isEmpty())"+ Income events · − Bill events" else "+ Expected/actual income · − Bills · O Official payday",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
     }
 }
 
