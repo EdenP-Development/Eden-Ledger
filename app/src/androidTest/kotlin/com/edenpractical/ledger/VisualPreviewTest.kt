@@ -55,9 +55,10 @@ class VisualPreviewTest {
             Adjustment("fixture-power",first.minusMonths(1).plusDays(3),first.minusMonths(1).plusDays(3),10200,true,false),
             Adjustment("fixture-split",first.plusDays(1),first.plusDays(1),10000,false,false,listOf(Payment("fixture-part",first.minusDays(1),2500)))
         )
+        val imported=listOf(HistoricalPayment("fixture-history","fixture-power",first.minusMonths(4).plusDays(3),5000L))
         try {
             assertEquals(WriteStatus.OK,store.write(Plan(first,130000L,entries.take(1))))
-            assertEquals(WriteStatus.OK,restorePlan(files,Plan(first,130000L,entries,history)))
+            assertEquals(WriteStatus.OK,restorePlan(files,Plan(first,130000L,entries,history,imported)))
             ActivityScenario.launch(MainActivity::class.java).use {
                 compose.waitUntil(8000){try{compose.onNodeWithText("View: List").fetchSemanticsNode();true}catch(_:AssertionError){false}catch(_:IllegalStateException){false}}
                 compose.onNodeWithText("View: List").assertIsDisplayed()
@@ -104,11 +105,21 @@ class VisualPreviewTest {
                 capture("schedules.png")
                 compose.onNodeWithContentDescription("History for Electricity").performScrollTo().performClick()
                 compose.onNodeWithText("Electricity history").assertIsDisplayed()
-                compose.onNodeWithText("$196.00").assertIsDisplayed()
+                compose.onNodeWithText("$246.00").assertIsDisplayed()
                 capture("utility-history.png")
                 compose.onNodeWithText("12 months").performClick()
                 compose.onNodeWithText("6 months").performClick()
+                compose.onNodeWithText("Manage imported payments").performScrollTo().performClick()
+                compose.onNodeWithText("Imported payments").assertIsDisplayed()
+                compose.onNodeWithText("$50.00").assertIsDisplayed()
+                capture("imported-payment-history.png")
+                compose.onNodeWithText("Remove").performClick()
+                compose.onNodeWithText("Remove historical payment?").assertIsDisplayed()
+                compose.onNodeWithText("Cancel").performClick()
+                assertEquals(1,store.read().value.history.size)
+                compose.onNodeWithText("Close imported payments").performClick()
                 compose.onNodeWithText("Close").performClick()
+                assertEquals(1,store.read().value.history.size)
                 compose.onNodeWithText("Backups").performClick()
                 compose.onNodeWithText("Export backup").assertIsDisplayed()
                 capture("backups.png")
@@ -135,6 +146,15 @@ class VisualPreviewTest {
                 capture("payment-app-picker.png")
                 compose.onNodeWithText("Close app picker").performClick()
                 compose.onNodeWithText("Cancel").performClick()
+                compose.onNodeWithContentDescription("History for Electricity").performScrollTo().performClick()
+                compose.onNodeWithText("Manage imported payments").performScrollTo().performClick()
+                compose.onNodeWithText("Remove").performClick()
+                compose.onNodeWithText("Remove payment").performClick()
+                compose.waitUntil(8000){store.read().value.history.isEmpty()}
+                compose.onNodeWithText("No imported payments for this bill.").assertIsDisplayed()
+                compose.onNodeWithText("Close imported payments").performClick()
+                compose.onNodeWithText("$196.00").assertIsDisplayed()
+                compose.onNodeWithText("Close").performClick()
             }
         } finally {
             // Only the fixture created by this test, after first confirming no record existed.

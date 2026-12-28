@@ -14,7 +14,7 @@ public final class FinancialReport {
         public final int recordedIncomeCount,recordedExpenseCount,plannedIncomeCount,plannedExpenseCount;
         public final Long projectedOpening,projectedClosing,projectedLowest;
         public final LocalDate projectedShortfall;
-        Month(YearMonth month,Forecast forecast){
+        Month(YearMonth month,Forecast forecast,List<HistoricalPayment> history){
             this.month=month;
             long ri=0,re=0,pi=0,pe=0,ei=0,ee=0;
             int ric=0,rec=0,pic=0,pec=0;
@@ -32,6 +32,7 @@ public final class FinancialReport {
                     if(event.estimated)ee=Math.addExact(ee,event.cents);
                 }
             }
+            for(HistoricalPayment p:history){re=Math.addExact(re,p.cents);rec++;}
             recordedIncome=ri;recordedExpenses=re;plannedIncome=pi;plannedExpenses=pe;estimatedIncome=ei;estimatedExpenses=ee;
             recordedIncomeCount=ric;recordedExpenseCount=rec;plannedIncomeCount=pic;plannedExpenseCount=pec;
             projectedOpening=forecast.opening;projectedClosing=forecast.closing;projectedLowest=forecast.lowest;projectedShortfall=forecast.firstShortfall;
@@ -45,6 +46,7 @@ public final class FinancialReport {
         public final long cents;
         public final boolean recorded,estimated;
         public final String kind;
+        Detail(HistoricalPayment p,Entry e){name=e.name;date=p.date;direction=Direction.EXPENSE;cents=p.cents;recorded=true;estimated=false;kind="historical-payment";}
         Detail(Event e){
             name=e.entry.name;date=e.date;direction=e.entry.direction;cents=e.cents;recorded=e.settled;estimated=e.estimated;
             kind=e.paymentId!=null?"partial-payment":e.splitRemainder?"remaining":"occurrence";
@@ -70,9 +72,15 @@ public final class FinancialReport {
         List<Detail> details=new ArrayList<>();
         for(YearMonth month=first;!month.isAfter(last);month=month.plusMonths(1)){
             Forecast f=forecast(plan,month);
-            months.add(new Month(month,f));
-            if(includeDetails)for(Line line:f.lines)details.add(new Detail(line.event));
+            List<HistoricalPayment> past=new ArrayList<>();
+            for(HistoricalPayment p:plan.history)if(YearMonth.from(p.date).equals(month))past.add(p);
+            months.add(new Month(month,f,past));
+            if(includeDetails){
+                for(Line line:f.lines)details.add(new Detail(line.event));
+                for(HistoricalPayment p:past)for(Entry e:plan.entries)if(e.id.equals(p.entryId)){details.add(new Detail(p,e));break;}
+            }
         }
+        details.sort(Comparator.comparing((Detail d)->d.date).thenComparing(d->d.direction).thenComparing(d->d.name));
         return new Snapshot(first,last,generated,includeDetails,months,details);
     }
 }

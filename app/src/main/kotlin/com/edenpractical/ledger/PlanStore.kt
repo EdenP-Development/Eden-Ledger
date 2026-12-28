@@ -18,6 +18,9 @@ internal object PlanCodec : ValueCodec<Plan> {
                 put("estimated", e.estimated); put("paymentUrl",e.paymentUrl ?: JSONObject.NULL); put("paymentAppPackage",e.paymentAppPackage ?: JSONObject.NULL)
             }) }
         })
+        put("history",JSONArray().apply{value.history.forEach{p->put(JSONObject().apply{
+            put("id",p.id);put("entryId",p.entryId);put("date",p.date.toString());put("cents",p.cents)
+        })}})
         put("adjustments", JSONArray().apply {
             value.adjustments.forEach { a -> put(JSONObject().apply {
                 put("entryId", a.entryId); put("originalDate", a.originalDate.toString())
@@ -34,9 +37,10 @@ internal object PlanCodec : ValueCodec<Plan> {
         require(v is Int || v is Long)
         return (v as Number).toLong()
     }
-    override fun decode(text: String): Plan = decodeVersion(text,3)
+    override fun decode(text: String): Plan = decodeVersion(text,4)
     fun decodeLegacy(text: String): Plan = decodeVersion(text,1)
     fun decodeV2(text: String): Plan = decodeVersion(text,2)
+    fun decodeV3(text: String): Plan = decodeVersion(text,3)
     private fun decodeVersion(text:String,version:Int):Plan {
         val o = JSONObject(text)
         require(o.has("openingCents"))
@@ -69,11 +73,15 @@ internal object PlanCodec : ValueCodec<Plan> {
                     LocalDate.parse(a.getString("date")),whole(a,"cents"),a.getBoolean("estimated"),a.getBoolean("settled"),payments)
             }
         }
-        return Plan(LocalDate.parse(o.getString("openingDate")), opening, entries, adjustments)
+        val history=if(version<4){require(!o.has("history"));emptyList()}else{
+            val rows=o.getJSONArray("history");require(rows.length()<=2000)
+            (0 until rows.length()).map{i->val p=rows.getJSONObject(i);HistoricalPayment(p.getString("id"),p.getString("entryId"),LocalDate.parse(p.getString("date")),whole(p,"cents"))}
+        }
+        return Plan(LocalDate.parse(o.getString("openingDate")), opening, entries, adjustments,history)
     }
 }
 
 internal fun planStore(directory: File, filename: String = "ledger.record") = LocalStore(
-    AtomicRecordBackend(File(directory,filename)), 3, PlanCodec,
+    AtomicRecordBackend(File(directory,filename)), 4, PlanCodec,
     { Plan(LocalDate.now().coerceIn(Ledger.MIN_DATE, Ledger.MAX_DATE), null, emptyList()) },
-    { true }, MAX_PLAN_RECORD_BYTES, mapOf(1 to PlanCodec::decodeLegacy,2 to PlanCodec::decodeV2))
+    { true }, MAX_PLAN_RECORD_BYTES, mapOf(1 to PlanCodec::decodeLegacy,2 to PlanCodec::decodeV2,3 to PlanCodec::decodeV3))

@@ -100,15 +100,34 @@ public final class Ledger {
         }
         public String key(){return entryId+":"+originalDate;}
     }
+    /** Imported actual cash movement before the active schedule AND opening-balance anchor.
+     * Never included in forecast cash movement. */
+    public static final class HistoricalPayment {
+        public final String id,entryId;
+        public final LocalDate date;
+        public final long cents;
+        public HistoricalPayment(String id,String entryId,LocalDate date,long cents){
+            if(id==null||id.trim().isEmpty()||id.length()>80||entryId==null||entryId.trim().isEmpty()||entryId.length()>80||
+               !validDate(date)||cents<=0||cents>MAX_CENTS)throw new IllegalArgumentException("Invalid historical payment");
+            this.id=id;this.entryId=entryId;this.date=date;this.cents=cents;
+        }
+    }
+    private static List<Object> paymentFingerprint(String entryId,LocalDate date,long cents){
+        return Arrays.asList(entryId,date,cents);
+    }
     public static final class Plan {
         public final LocalDate openingDate;
         public final Long openingCents; // null: not yet specified
         public final List<Entry> entries;
         public final List<Adjustment> adjustments;
+        public final List<HistoricalPayment> history;
         public Plan(LocalDate openingDate,Long openingCents,List<Entry> entries) {
             this(openingDate,openingCents,entries,Collections.emptyList());
         }
         public Plan(LocalDate openingDate,Long openingCents,List<Entry> entries,List<Adjustment> adjustments) {
+            this(openingDate,openingCents,entries,adjustments,Collections.emptyList());
+        }
+        public Plan(LocalDate openingDate,Long openingCents,List<Entry> entries,List<Adjustment> adjustments,List<HistoricalPayment> history) {
             if(!validDate(openingDate)||openingCents!=null&&(openingCents < -MAX_CENTS||openingCents > MAX_CENTS)||
                entries==null||entries.size()>500) throw new IllegalArgumentException("Invalid plan");
             Set<String> ids=new HashSet<>();
@@ -123,6 +142,21 @@ public final class Ledger {
                    events(Collections.singletonList(byId.get(a.entryId)),a.originalDate,a.originalDate).isEmpty())
                     throw new IllegalArgumentException("Invalid or duplicate occurrence");
             }
+            if(history==null||history.size()>2000)throw new IllegalArgumentException("Too many historical payments");
+            Set<String> historyIds=new HashSet<>();
+            Set<List<Object>> fingerprints=new HashSet<>();
+            for(Adjustment a:adjustments){
+                if(a.payments.isEmpty()&&a.settled)fingerprints.add(paymentFingerprint(a.entryId,a.date,a.cents));
+                else for(Payment p:a.payments)fingerprints.add(paymentFingerprint(a.entryId,p.date,p.cents));
+            }
+            for(HistoricalPayment payment:history){
+                Entry entry=payment==null?null:byId.get(payment.entryId);
+                if(entry==null||entry.direction!=Direction.EXPENSE||
+                   !payment.date.isBefore(openingDate)||!payment.date.isBefore(entry.date)||
+                   !historyIds.add(payment.id)||!fingerprints.add(paymentFingerprint(payment.entryId,payment.date,payment.cents)))
+                    throw new IllegalArgumentException("Historical payment must be unique and before the opening balance and bill schedule");
+            }
+            this.history=Collections.unmodifiableList(new ArrayList<>(history));
             this.adjustments=Collections.unmodifiableList(new ArrayList<>(adjustments));
             this.openingDate=openingDate;this.openingCents=openingCents;
             this.entries=Collections.unmodifiableList(new ArrayList<>(entries));
@@ -220,6 +254,13 @@ public final class Ledger {
                 totals.merge(m,payment.cents,Math::addExact);
                 counts.merge(m,1,Integer::sum);
             }
+        }
+        for(HistoricalPayment payment:plan.history){
+            if(!payment.entryId.equals(entryId))continue;
+            YearMonth m=YearMonth.from(payment.date);
+            if(m.isBefore(first)||m.isAfter(end))continue;
+            totals.merge(m,payment.cents,Math::addExact);
+            counts.merge(m,1,Integer::sum);
         }
         List<PaymentMonth> result=new ArrayList<>();
         for(YearMonth m=first;!m.isAfter(end);m=m.plusMonths(1))

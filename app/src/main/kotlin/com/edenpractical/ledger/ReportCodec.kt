@@ -12,7 +12,7 @@ internal enum class ReportFormat(val mime:String,val extension:String) {
 internal data class ReportDocument(val filename:String,val content:String,val format:ReportFormat)
 
 internal object ReportCodec {
-    private const val DISCLAIMER="Recorded amounts are marked paid/received by the user, not bank-verified. No recorded events means unknown, not zero actual activity. Planned amounts include unpaid forecasts and remaining partial payments; projected balances combine recorded and planned events. Estimated amounts are a subset of planned amounts. Not a full transaction record, debt payoff quote, or restore file."
+    private const val DISCLAIMER="Recorded amounts are manually marked paid/received or imported historical payments, not bank-verified. Imported history before the opening date does not change projected balances. No recorded events means unknown, not zero actual activity. Planned amounts include unpaid forecasts and remaining partial payments; projected balances combine recorded and planned events. Estimated amounts are a subset of planned amounts. Not a full transaction record, debt payoff quote, or restore file."
     private fun amount(n:Long?)=n?.let{ "$"+BigDecimal.valueOf(it,2).toPlainString() } ?: "Not recorded"
     private fun actual(n:Long,count:Int):Long?=if(count==0)null else n
     private fun safe(s:String)=s.map{if(it.isISOControl())' ' else it}.joinToString("")

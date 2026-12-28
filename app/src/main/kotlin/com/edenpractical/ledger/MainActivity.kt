@@ -61,6 +61,17 @@ class MainActivity : ComponentActivity() {
     private var status by mutableStateOf("Loading local plan…")
     private var importReview by mutableStateOf<ImportPreview?>(null)
     private var importError by mutableStateOf(false)
+    private var historyReview by mutableStateOf<HistoryImportPreview?>(null)
+    private val chooseHistoryImport=registerForActivityResult(ActivityResultContracts.OpenDocument()){uri->
+        val current=plan
+        if(uri!=null&&current!=null&&writable&&!busy){
+            busy=true;status="Reading payment history…"
+            StorageQueue.worker.execute{
+                val result=runCatching{checkNotNull(contentResolver.openInputStream(uri)).use{previewHistoryImport(readImportText(it),current)}}.getOrNull()
+                runOnUiThread{if(!isDestroyed){busy=false;status="Stored on this device";historyReview=result;if(result==null)notice="Could not read historical payment import. Your plan was unchanged."}}
+            }
+        }
+    }
     private var backupMenu by mutableStateOf(false)
     private var restoreReview by mutableStateOf<Plan?>(null)
     private var notice by mutableStateOf<String?>(null)
@@ -203,7 +214,7 @@ class MainActivity : ComponentActivity() {
                     else {
                         LedgerScreen(data, busy || !writable, status, Modifier.padding(padding), {save(it)},
                             {chooseImport.launch(arrayOf("application/json","text/plain","application/octet-stream"))},
-                            {backupMenu=true}, {selectedMonth->reportMonth=selectedMonth})
+                            {backupMenu=true}, {selectedMonth->reportMonth=selectedMonth}, {chooseHistoryImport.launch(arrayOf("application/json","text/plain","application/octet-stream"))})
                         reportMonth?.let{initial->ReportOptionsDialog(initial,{reportMonth=null}){first,last,details->reportMonth=null;prepareReport(data,first,last,details)}}
                         reportPreview?.let{snapshot->ReportPreviewDialog(snapshot,busy,{reportPreview=null}){format->exportReport(snapshot,format)}}
                         if(backupMenu) BackupMenu({backupMenu=false},
@@ -219,10 +230,15 @@ class MainActivity : ComponentActivity() {
                             AlertDialog(onDismissRequest={notice=null},title={Text("Eden Ledger")},
                                 text={Text(message)},confirmButton={TextButton(onClick={notice=null}){Text("OK")}})
                         }
+                        historyReview?.let{review->HistoryImportDialog(review,{historyReview=null}){payments->
+                            historyReview=null
+                            val next=runCatching{Plan(data.openingDate,data.openingCents,data.entries,data.adjustments,data.history+payments)}.getOrNull()
+                            if(next!=null)save(next)else notice="Historical payments conflict with the current plan. Nothing was changed."
+                        }}
                         importReview?.let { review ->
                             ImportReviewDialog(review,{importReview=null}){ entries ->
                                 importReview=null
-                                save(Plan(data.openingDate,data.openingCents,data.entries+entries,data.adjustments))
+                                save(Plan(data.openingDate,data.openingCents,data.entries+entries,data.adjustments,data.history))
                             }
                         }
                         if(importError) AlertDialog(onDismissRequest={importError=false},
@@ -260,7 +276,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Modifier, save: (Plan)->Unit, openImport: ()->Unit, openBackups: ()->Unit, openReport: (YearMonth)->Unit) {
+private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Modifier, save: (Plan)->Unit, openImport: ()->Unit, openBackups: ()->Unit, openReport: (YearMonth)->Unit, openHistoryImport:()->Unit) {
     var month by remember { mutableStateOf(YearMonth.now()) }
     var add by remember { mutableStateOf<Direction?>(null) }
     var edit by remember { mutableStateOf<Entry?>(null) }
@@ -268,6 +284,7 @@ private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Mo
     var opening by remember { mutableStateOf(false) }
     var delete by remember { mutableStateOf<Entry?>(null) }
     var history by remember { mutableStateOf<Entry?>(null) }
+    var manageHistory by remember { mutableStateOf<Entry?>(null) }
     var schedules by remember { mutableStateOf(false) }
     var details by remember { mutableStateOf(false) }
     var viewMode by remember { mutableStateOf("List") }
@@ -486,7 +503,10 @@ private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Mo
                         OutlinedButton(onClick=openImport,enabled=!busy){Text("Import plan")}
                         OutlinedButton(onClick=openBackups,enabled=!busy){Text("Backups")}
                     }
-                    OutlinedButton(onClick={openReport(month)},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text("Financial report")}
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        OutlinedButton(onClick={openReport(month)},enabled=!busy,modifier=Modifier.weight(1f)){Text("Financial report")}
+                        OutlinedButton(onClick=openHistoryImport,enabled=!busy,modifier=Modifier.weight(1f)){Text("Import history")}
+                    }
                 }
                 if(plan.entries.isEmpty()) item {Text("No schedules yet. Add one below.")}
                 items(plan.entries.sortedWith(compareBy({it.date},{it.name})),key={"template:"+it.id}){e->
@@ -519,24 +539,25 @@ private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Mo
     val old=edit
     if(kind!=null||old!=null) EntryDialog(old,kind ?: old!!.direction,if(month==YearMonth.now())LocalDate.now() else month.atDay(1),{add=null;edit=null}){e->
         require(old==null || plan.adjustments.none{it.entryId==old.id} || (old.date==e.date && old.repeat==e.repeat)) { "Reset individual adjustments before changing the schedule date or recurrence." }
-        save(Plan(plan.openingDate,plan.openingCents,plan.entries.filterNot{it.id==e.id}+e,plan.adjustments))
+        save(Plan(plan.openingDate,plan.openingCents,plan.entries.filterNot{it.id==e.id}+e,plan.adjustments,plan.history))
         add=null;edit=null
     }
     occurrence?.let { event ->
         OccurrenceDialog(event,plan.adjustments.firstOrNull{it.key()==event.occurrenceKey()},{occurrence=null}){ adjustment ->
             val updated=plan.adjustments.filterNot{it.key()==event.occurrenceKey()}+listOfNotNull(adjustment)
-            save(Plan(plan.openingDate,plan.openingCents,plan.entries,updated))
+            save(Plan(plan.openingDate,plan.openingCents,plan.entries,updated,plan.history))
             occurrence=null
         }
     }
-    history?.let { bill -> BillHistoryDialog(plan,bill,minOf(month,YearMonth.now()),{history=null}) }
+    history?.let { bill -> BillHistoryDialog(plan,bill,minOf(month,YearMonth.now()),{history=null},{manageHistory=bill}) }
+    manageHistory?.let{bill->ManageHistoryDialog(plan.history.filter{it.entryId==bill.id},busy,{manageHistory=null}){record->save(Plan(plan.openingDate,plan.openingCents,plan.entries,plan.adjustments,plan.history.filterNot{it.id==record.id}))}}
     if(opening) OpeningDialog(plan,{opening=false}){d,c->
-        save(Plan(d,c,plan.entries,plan.adjustments));opening=false
+        save(Plan(d,c,plan.entries,plan.adjustments,plan.history));opening=false
     }
     delete?.let { target ->
         AlertDialog(onDismissRequest={delete=null},title={Text("Delete scheduled entry?")},
-            text={Text("This removes the entire schedule, including its adjustments and paid/received records.")},
-            confirmButton={TextButton(onClick={save(Plan(plan.openingDate,plan.openingCents,plan.entries.filterNot{it.id==target.id},plan.adjustments.filterNot{it.entryId==target.id}));delete=null}){Text("Delete")}},
+            text={Text("This removes the entire schedule, including its adjustments, imported history and paid/received records.")},
+            confirmButton={TextButton(onClick={save(Plan(plan.openingDate,plan.openingCents,plan.entries.filterNot{it.id==target.id},plan.adjustments.filterNot{it.entryId==target.id},plan.history.filterNot{it.entryId==target.id}));delete=null}){Text("Delete")}},
             dismissButton={TextButton(onClick={delete=null}){Text("Cancel")}})
     }
 }
@@ -682,7 +703,7 @@ private fun occurrenceStatus(event:Event)=when {
         },
         confirmButton={TextButton(onClick={
             try{submit(Entry(old?.id ?: UUID.randomUUID().toString(),name,LocalDate.parse(date),parseCents(amount,false),direction,repeat,estimated,paymentUrl,paymentApp))}
-            catch(ex:Exception){error=if(ex.message?.startsWith("Reset individual")==true) ex.message.orEmpty() else "Enter a valid name, date, positive amount and optional payment shortcuts."}
+            catch(ex:Exception){error=if((ex.message?.startsWith("Reset individual")==true||ex.message?.startsWith("Historical payment")==true)) ex.message.orEmpty() else "Enter a valid name, date, positive amount and optional payment shortcuts."}
         }){Text("Save")}},
         dismissButton={TextButton(onClick=close){Text("Cancel")}})
     if(chooseApp)PaymentAppPicker({chooseApp=false}){pkg->paymentApp=pkg;chooseApp=false}
@@ -701,7 +722,7 @@ private fun occurrenceStatus(event:Event)=when {
         }
     },confirmButton={TextButton(onClick={
         try{val d=LocalDate.parse(date);require(Ledger.validDate(d));submit(d,if(amount.isBlank())null else parseCents(amount,true))}
-        catch(_:Exception){error="Enter a valid date and balance."}
+        catch(ex:Exception){error=if(ex.message?.startsWith("Historical payment")==true)"Opening date must be after imported historical payments." else "Enter a valid date and balance."}
     }){Text("Save")}},dismissButton={TextButton(onClick=close){Text("Cancel")}})
 }
 
@@ -806,7 +827,7 @@ private fun LedgerCalendar(month:YearMonth,selected:LocalDate,groups:Map<LocalDa
         dismissButton={TextButton(onClick=close){Text("Cancel")}})
 }
 
-@Composable private fun BillHistoryDialog(plan:Plan,bill:Entry,end:YearMonth,close:()->Unit){
+@Composable private fun BillHistoryDialog(plan:Plan,bill:Entry,end:YearMonth,close:()->Unit,manage:()->Unit){
     var months by remember(bill.id){mutableIntStateOf(6)}
     val data=remember(plan,bill.id,end,months){Ledger.paymentHistory(plan,bill.id,end,months)}
     val recorded=data.mapNotNull{it.cents}
@@ -849,6 +870,7 @@ private fun LedgerCalendar(month:YearMonth,selected:LocalDate,groups:Map<LocalDa
                 }
             }
             Text("Missing months are not counted as zero. Estimates and unpaid bills are excluded.",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+            if(plan.history.any{it.entryId==bill.id}) TextButton(onClick=manage){Text("Manage imported payments")}
         }
     },confirmButton={TextButton(onClick=close){Text("Close")}})
 }

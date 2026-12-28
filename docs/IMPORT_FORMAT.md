@@ -24,3 +24,23 @@ Fields: stable nonempty unique ID (max 80 characters, not an account number), na
 5. Adjust individual entries in app; set opening balance manually. Keep original source for unresolved entries. This format is an additive starter import, not full backup/restore, transaction reconciliation, debt ingestion or an audit history. Max 512 KB and 500 proposed rows (combined stored cap 500).
 
 Private review companion can use a plain human-readable table and uncertainty notes, kept outside Git. Actual statement-to-plan extraction requires user-provided or otherwise authorized current records. Never declare a debt active solely from an old note; distinguish confirmed current, estimated, and needs-review.
+
+
+## Historical actual-payment import — v1 (USD)
+
+After creating the matching bill schedules, use Schedules → Import history. This is a separate additive format for recorded past expense payments; it does not create schedules or change forecast cash flow. Fictional example (the entry ID must exactly match a schedule already in the plan):
+
+```json
+{
+  "format": "eden-ledger-history-import",
+  "version": 1,
+  "currency": "USD",
+  "payments": [
+    {"id":"sample-history-1","entryId":"sample-utility-1","date":"2026-12-15","amountCents":8500,"sourceLabel":"Example utility","reviewNote":"Verify against statement"}
+  ]
+}
+```
+
+Each row contains a stable payment ID, stable expense schedule ID, ISO payment date and positive integer cents. Optional sourceLabel/reviewNote are limited preview text, not stored in the plan. The date must be strictly earlier than both the opening balance date and the bill's first scheduled date. This prevents double counting current scheduled occurrences: record payments on or after either boundary through occurrence adjustments instead. Do not move a real opening balance date merely to force a row through import. Unknown IDs, invalid rows, duplicate IDs or duplicate bill/date/amount fingerprints are skipped for review. Identical same-day/same-amount payments are conservatively skipped even if potentially distinct. Max 512 KB, 1,000 rows per import, 2,000 historical records per plan.
+
+Review each row, select the confirmed payments and save. The app does not verify statements or confirm payee identity. Imported history appears under the bill's History and in recorded expense totals in financial reports. To correct an imported payment, open History → Manage imported payments and explicitly remove it, then import corrected data. Full backups preserve history; removing a bill deletes its imported history too. A schedule's starting date and the opening date cannot be moved into conflicting historical dates while those records remain. No real data or source statements in Git.

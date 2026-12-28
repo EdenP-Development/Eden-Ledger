@@ -51,7 +51,7 @@ private fun reportMoney(n:Long?)=n?.let{NumberFormat.getCurrencyInstance(Locale.
             item{
                 Text(snapshot.first.toString()+" through "+snapshot.last+" · USD")
                 Text("Generated "+snapshot.generated,style=MaterialTheme.typography.bodySmall)
-                Text("Recorded = manually marked paid or received, not bank verified. No events means unknown actual activity, not zero. Unsettled planned amounts include remaining partial payments. Estimated amounts are a subset of planned amounts.",style=MaterialTheme.typography.bodySmall)
+                Text("Recorded = manually marked paid or received or imported historical payments, not bank verified. Imported history does not affect current forecasts. No events means unknown actual activity, not zero. Unsettled planned amounts include remaining partial payments. Estimated amounts are a subset of planned amounts.",style=MaterialTheme.typography.bodySmall)
             }
             items(snapshot.months){m->
                 HorizontalDivider()

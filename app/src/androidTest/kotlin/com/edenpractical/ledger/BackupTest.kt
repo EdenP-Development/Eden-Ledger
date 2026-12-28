@@ -31,7 +31,7 @@ class BackupTest {
         assertTrue(decoded.adjustments.single().settled)
         assertNull(BackupCodec.decode(BackupCodec.encode(other)).openingCents)
         reject{BackupCodec.decode(text.take(text.length/2))}
-        reject{BackupCodec.decode(JSONObject(text).put("version",4).toString())}
+        reject{BackupCodec.decode(JSONObject(text).put("version",5).toString())}
         reject{BackupCodec.decode(JSONObject(text).put("format","eden-ledger-import").toString())}
         reject{BackupCodec.decode(JSONObject(text).apply{getJSONObject("plan").remove("adjustments")}.toString())}
         reject{BackupCodec.decode(JSONObject(text).apply{getJSONObject("plan").getJSONArray("adjustments").getJSONObject(0).put("entryId","orphan")}.toString())}
@@ -41,6 +41,7 @@ class BackupTest {
     @Test fun partialPaymentsAndLegacyBackups(){
         val legacy=JSONObject(BackupCodec.encode(initial)).apply{
             put("version",1)
+            getJSONObject("plan").remove("history")
             val entries=getJSONObject("plan").getJSONArray("entries");for(i in 0 until entries.length())entries.getJSONObject(i).apply{remove("paymentUrl");remove("paymentAppPackage")}
             getJSONObject("plan").getJSONArray("adjustments").getJSONObject(0).remove("payments")
         }
@@ -66,12 +67,23 @@ class BackupTest {
         assertEquals(linked.paymentAppPackage,restored.entries.single().paymentAppPackage)
         val v2=JSONObject(BackupCodec.encode(plan)).apply{
             put("version",2)
+            getJSONObject("plan").remove("history")
             getJSONObject("plan").getJSONArray("entries").getJSONObject(0).apply{remove("paymentUrl");remove("paymentAppPackage")}
         }
         assertNull(BackupCodec.decode(v2.toString()).entries.single().paymentUrl)
         reject{BackupCodec.decode(JSONObject(BackupCodec.encode(plan)).apply{getJSONObject("plan").getJSONArray("entries").getJSONObject(0).apply{remove("paymentUrl");remove("paymentAppPackage")}}.toString())}
         reject{BackupCodec.decode(JSONObject(BackupCodec.encode(plan)).apply{getJSONObject("plan").getJSONArray("entries").getJSONObject(0).put("paymentUrl","javascript:alert(1)")}.toString())}
         reject{BackupCodec.decode(JSONObject(BackupCodec.encode(plan)).apply{put("version",2)}.toString())}
+    }
+    @Test fun versionThreeBackupAndHistoryRoundTrip(){
+        val past=HistoricalPayment("fixture-history",sample.id,day.minusDays(1),2500L)
+        val plan=Plan(day,20000L,listOf(sample),emptyList(),listOf(past))
+        val encoded=BackupCodec.encode(plan)
+        assertEquals(2500L,BackupCodec.decode(encoded).history.single().cents)
+        val legacy=JSONObject(BackupCodec.encode(initial)).apply{put("version",3);getJSONObject("plan").remove("history")}
+        assertTrue(BackupCodec.decode(legacy.toString()).history.isEmpty())
+        reject{BackupCodec.decode(JSONObject(encoded).apply{getJSONObject("plan").remove("history")}.toString())}
+        reject{BackupCodec.decode(JSONObject(encoded).apply{getJSONObject("plan").getJSONArray("history").getJSONObject(0).put("entryId","unknown")}.toString())}
     }
     @Test fun restoreAndUndoPreserveRecords(){
         val dir=File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir,UUID.randomUUID().toString())
