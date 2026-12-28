@@ -13,13 +13,13 @@ internal data class ImportPreview(val rows:List<ImportRow>) {
     val ready get()=rows.filter { it.entry!=null }
 }
 
-internal fun readImportText(input:InputStream):String {
+internal fun readImportText(input:InputStream,maxBytes:Int=MAX_IMPORT_BYTES):String {
     val bytes=ByteArrayOutputStream()
     val buffer=ByteArray(8192)
     while(true){
         val count=input.read(buffer)
         if(count<0)break
-        require(count>0 && bytes.size()+count<=MAX_IMPORT_BYTES)
+        require(count>0 && bytes.size()+count<=maxBytes)
         bytes.write(buffer,0,count)
     }
     return Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes.toByteArray())).toString()

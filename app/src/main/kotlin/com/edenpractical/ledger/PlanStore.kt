@@ -57,7 +57,7 @@ internal object PlanCodec : ValueCodec<Plan> {
     }
 }
 
-internal fun planStore(directory: File) = LocalStore(
-    AtomicRecordBackend(File(directory,"ledger.record")), 1, PlanCodec,
+internal fun planStore(directory: File, filename: String = "ledger.record") = LocalStore(
+    AtomicRecordBackend(File(directory,filename)), 1, PlanCodec,
     { Plan(LocalDate.now().coerceIn(Ledger.MIN_DATE, Ledger.MAX_DATE), null, emptyList()) },
-    { true }, 524288)
+    { true }, MAX_PLAN_RECORD_BYTES)

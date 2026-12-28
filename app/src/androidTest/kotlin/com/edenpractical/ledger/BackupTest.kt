@@ -1,0 +1,68 @@
+package com.edenpractical.ledger
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.edenpractical.ledger.core.*
+import com.edenpractical.ledger.core.Ledger.*
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.time.LocalDate
+import java.util.UUID
+
+@RunWith(AndroidJUnit4::class)
+class BackupTest {
+    private val day=LocalDate.parse("2027-01-31")
+    private val sample=Entry("sample","Synthetic utility",day,10000L,Direction.EXPENSE,Repeat.MONTHLY,true)
+    private val initial=Plan(day,20000L,listOf(sample),listOf(Adjustment(sample.id,day,day.plusDays(1),12000L,false,true)))
+    private val other=Plan(day,null,emptyList())
+    private fun reject(action:()->Unit){
+        try { action() } catch(_:Exception){return}
+        fail("Expected invalid backup")
+    }
+    @Test fun roundTripAndRejectMalformed(){
+        val text=BackupCodec.encode(initial)
+        val decoded=BackupCodec.read(ByteArrayInputStream(text.toByteArray(Charsets.UTF_8)))
+        assertEquals(PlanCodec.encode(initial),PlanCodec.encode(decoded))
+        assertEquals(12000L,decoded.adjustments.single().cents)
+        assertTrue(decoded.adjustments.single().settled)
+        assertNull(BackupCodec.decode(BackupCodec.encode(other)).openingCents)
+        reject{BackupCodec.decode(text.take(text.length/2))}
+        reject{BackupCodec.decode(JSONObject(text).put("version",2).toString())}
+        reject{BackupCodec.decode(JSONObject(text).put("format","eden-ledger-import").toString())}
+        reject{BackupCodec.decode(JSONObject(text).apply{getJSONObject("plan").remove("adjustments")}.toString())}
+        reject{BackupCodec.decode(JSONObject(text).apply{getJSONObject("plan").getJSONArray("adjustments").getJSONObject(0).put("entryId","orphan")}.toString())}
+        reject{BackupCodec.read(ByteArrayInputStream(ByteArray(MAX_BACKUP_BYTES+1)))}
+    }
+
+    @Test fun restoreAndUndoPreserveRecords(){
+        val dir=File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir,UUID.randomUUID().toString())
+        assertTrue(dir.mkdirs())
+        try{
+            val original=planStore(dir)
+            assertEquals(WriteStatus.OK,original.write(initial))
+            assertEquals(WriteStatus.OK,restorePlan(dir,other))
+            assertEquals(PlanCodec.encode(other),PlanCodec.encode(planStore(dir).read().value))
+            val previous=previousPlan(dir)
+            assertEquals(ReadStatus.OK,previous.status)
+            assertEquals(PlanCodec.encode(initial),PlanCodec.encode(previous.value))
+            assertEquals(WriteStatus.OK,restorePlan(dir,previous.value))
+            assertEquals(PlanCodec.encode(initial),PlanCodec.encode(planStore(dir).read().value))
+            assertEquals(PlanCodec.encode(other),PlanCodec.encode(previousPlan(dir).value))
+            // A corrupt rollback record blocks replacement, leaving both bytes unchanged.
+            val rollback=File(dir,"ledger.before-restore.record")
+            rollback.writeText("invalid snapshot")
+            val active=File(dir,"ledger.record")
+            val before=active.readBytes()
+            assertEquals(WriteStatus.BLOCKED,restorePlan(dir,other))
+            assertArrayEquals(before,active.readBytes())
+            assertEquals("invalid snapshot",rollback.readText())
+            active.writeText("invalid active")
+            assertEquals(WriteStatus.BLOCKED,restorePlan(dir,other))
+            assertEquals("invalid active",active.readText())
+        }finally{dir.deleteRecursively()}
+    }
+}

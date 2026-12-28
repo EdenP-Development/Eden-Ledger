@@ -38,6 +38,8 @@ class VisualPreviewTest {
         val store=planStore(files)
         assertEquals(ReadStatus.EMPTY,store.read().status)
         assertFalse(record.exists())
+        assertEquals(ReadStatus.EMPTY,previousPlan(files).status)
+        assertFalse(File(files,"ledger.before-restore.record").exists())
         val first=YearMonth.now().atDay(1)
         val entries=listOf(
             Entry("fixture-home","Home payment",first,120000,Direction.EXPENSE,Repeat.MONTHLY,false),
@@ -46,7 +48,8 @@ class VisualPreviewTest {
             Entry("fixture-water","Water",first.plusDays(6),4200,Direction.EXPENSE,Repeat.MONTHLY,true)
         )
         try {
-            assertEquals(WriteStatus.OK,store.write(Plan(first,130000L,entries)))
+            assertEquals(WriteStatus.OK,store.write(Plan(first,130000L,entries.take(1))))
+            assertEquals(WriteStatus.OK,restorePlan(files,Plan(first,130000L,entries)))
             ActivityScenario.launch(MainActivity::class.java).use {
                 compose.waitUntil(8000){try{compose.onNodeWithText("View: List").fetchSemanticsNode();true}catch(_:AssertionError){false}catch(_:IllegalStateException){false}}
                 compose.onNodeWithText("View: List").assertIsDisplayed()
@@ -80,6 +83,14 @@ class VisualPreviewTest {
                 compose.onNodeWithText("Manage schedules").assertIsDisplayed()
                 compose.onNodeWithText("Home payment").assertIsDisplayed()
                 capture("schedules.png")
+                compose.onNodeWithText("Backups").performClick()
+                compose.onNodeWithText("Export backup").assertIsDisplayed()
+                capture("backups.png")
+                compose.onNodeWithText("Restore previous plan").performClick()
+                compose.waitUntil(8000){try{compose.onNodeWithText("Review restore").fetchSemanticsNode();true}catch(_:AssertionError){false}catch(_:IllegalStateException){false}}
+                capture("restore-preview.png")
+                compose.onNodeWithText("Cancel").performClick()
+                assertEquals(4,store.read().value.entries.size)
                 compose.onNodeWithText("+ Bill").performClick()
                 compose.onNodeWithText("Add bill").assertIsDisplayed()
                 capture("add-bill.png")
@@ -90,6 +101,7 @@ class VisualPreviewTest {
             record.delete()
             File(files,"ledger.record.bak").delete()
             File(files,"ledger.record.new").delete()
+            listOf("ledger.before-restore.record","ledger.before-restore.record.bak","ledger.before-restore.record.new").forEach{File(files,it).delete()}
         }
     }
     private fun capture(name:String){

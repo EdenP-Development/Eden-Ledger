@@ -58,6 +58,51 @@ class MainActivity : ComponentActivity() {
     private var status by mutableStateOf("Loading local plan…")
     private var importReview by mutableStateOf<ImportPreview?>(null)
     private var importError by mutableStateOf(false)
+    private var backupMenu by mutableStateOf(false)
+    private var restoreReview by mutableStateOf<Plan?>(null)
+    private var notice by mutableStateOf<String?>(null)
+    private val createBackup=registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")){ uri ->
+        val current=plan
+        if(uri!=null && current!=null && writable && !busy){
+            busy=true;status="Exporting backup…"
+            StorageQueue.worker.execute {
+                val ok=try {
+                    val text=BackupCodec.encode(current)
+                    checkNotNull(contentResolver.openOutputStream(uri,"wt")).use {
+                        it.write(text.toByteArray(Charsets.UTF_8))
+                    }
+                    val restored=checkNotNull(contentResolver.openInputStream(uri)).use{BackupCodec.read(it)}
+                    PlanCodec.encode(restored)==PlanCodec.encode(current)
+                }catch(_:Exception){false}
+                runOnUiThread {
+                    if(!isDestroyed){
+                        busy=false;status="Stored on this device"
+                        notice=if(ok)"Backup saved and read back successfully. Keep the file somewhere private."
+                            else "Backup could not be verified. The file might be incomplete; retry with a new file. Your plan was unchanged."
+                    }
+                }
+            }
+        }
+    }
+    private val chooseRestore=registerForActivityResult(ActivityResultContracts.OpenDocument()){ uri ->
+        if(uri!=null && plan!=null && writable && !busy){
+            reviewBackup { checkNotNull(contentResolver.openInputStream(uri)).use{BackupCodec.read(it)} }
+        }
+    }
+    private fun reviewBackup(read: ()->Plan?) {
+        if(busy || !writable) return
+        busy=true;status="Checking backup…"
+        StorageQueue.worker.execute {
+            val result=try{read()}catch(_:Exception){null}
+            runOnUiThread {
+                if(!isDestroyed){
+                    busy=false;status="Stored on this device"
+                    restoreReview=result
+                    if(result==null)notice="No valid backup found. Your current plan was unchanged."
+                }
+            }
+        }
+    }
     private val chooseImport=registerForActivityResult(ActivityResultContracts.OpenDocument()){ uri ->
         val current=plan
         if(uri!=null && current!=null && writable && !busy){
@@ -101,8 +146,22 @@ class MainActivity : ComponentActivity() {
                     val data=plan
                     if(data==null) Column(Modifier.padding(padding).padding(20.dp)) { Text(status) }
                     else {
-                        LedgerScreen(data, busy || !writable, status, Modifier.padding(padding), ::save,
-                            {chooseImport.launch(arrayOf("application/json","text/plain","application/octet-stream"))})
+                        LedgerScreen(data, busy || !writable, status, Modifier.padding(padding), {save(it)},
+                            {chooseImport.launch(arrayOf("application/json","text/plain","application/octet-stream"))},
+                            {backupMenu=true})
+                        if(backupMenu) BackupMenu({backupMenu=false},
+                            {backupMenu=false;createBackup.launch("Eden-Ledger-"+LocalDate.now()+".json")},
+                            {backupMenu=false;chooseRestore.launch(arrayOf("application/json","text/plain","application/octet-stream"))},
+                            {backupMenu=false;reviewBackup { previousPlan(filesDir).let { if(it.status==ReadStatus.OK)it.value else null } }})
+                        restoreReview?.let { restored ->
+                            RestoreDialog(data,restored,{restoreReview=null}){
+                                restoreReview=null;save(restored,true)
+                            }
+                        }
+                        notice?.let { message ->
+                            AlertDialog(onDismissRequest={notice=null},title={Text("Backups")},
+                                text={Text(message)},confirmButton={TextButton(onClick={notice=null}){Text("OK")}})
+                        }
                         importReview?.let { review ->
                             ImportReviewDialog(review,{importReview=null}){ entries ->
                                 importReview=null
@@ -118,13 +177,13 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
-    private fun save(next: Plan) {
+    private fun save(next: Plan, restoring:Boolean=false) {
         if(busy || !writable) return
-        busy=true; status="Saving…"
+        busy=true; status=if(restoring)"Restoring…" else "Saving…"
         val directory=filesDir
         StorageQueue.worker.execute {
             val store=planStore(directory)
-            val result=store.write(next)
+            val result=if(restoring)restorePlan(directory,next) else store.write(next)
             val read=store.read()
             runOnUiThread {
                 if(!isDestroyed) {
@@ -134,6 +193,9 @@ class MainActivity : ComponentActivity() {
                     else plan=null
                     status=if(result==WriteStatus.OK && read.status==ReadStatus.OK) "Saved on this device"
                     else "Save not confirmed. Check your plan before trying again."
+                    if(restoring) notice=if(result==WriteStatus.OK && read.status==ReadStatus.OK && PlanCodec.encode(read.value)==PlanCodec.encode(next))
+                        "Plan restored. The previous plan is retained under Backups until your next restore."
+                        else "Restore not confirmed. Check your current plan. No restore is allowed unless a readable previous plan was saved first."
                 }
             }
         }
@@ -141,7 +203,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Modifier, save: (Plan)->Unit, openImport: ()->Unit) {
+private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Modifier, save: (Plan)->Unit, openImport: ()->Unit, openBackups: ()->Unit) {
     var month by remember { mutableStateOf(YearMonth.now()) }
     var add by remember { mutableStateOf<Direction?>(null) }
     var edit by remember { mutableStateOf<Entry?>(null) }
@@ -361,7 +423,10 @@ private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Mo
                 item {
                     Text("Manage schedules",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold)
                     Text("Edit recurring bills or income in one place. Tap a timeline item to edit just that occurrence.",style=MaterialTheme.typography.bodyMedium,color=colors.onSurfaceVariant)
-                    OutlinedButton(onClick=openImport,enabled=!busy){Text("Import plan")}
+                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick=openImport,enabled=!busy){Text("Import plan")}
+                        OutlinedButton(onClick=openBackups,enabled=!busy){Text("Backups")}
+                    }
                 }
                 if(plan.entries.isEmpty()) item {Text("No schedules yet. Add one below.")}
                 items(plan.entries.sortedWith(compareBy({it.date},{it.name})),key={"template:"+it.id}){e->
@@ -565,4 +630,37 @@ private fun LedgerCalendar(month:YearMonth,selected:LocalDate,groups:Map<LocalDa
         }
         Text("+ Income events · − Bill events",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
     }
+}
+
+@Composable private fun BackupMenu(close:()->Unit,export:()->Unit,restore:()->Unit,previous:()->Unit){
+    AlertDialog(onDismissRequest=close,title={Text("Backups")},text={
+        Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Text("Save or restore your full ledger, including schedules, amounts, opening balance and paid/received history.")
+            Text("Backup files are not encrypted. Choose a private local folder. Files may be synced by your chosen storage provider.",style=MaterialTheme.typography.bodySmall)
+            Button(onClick=export,modifier=Modifier.fillMaxWidth()){Text("Export backup")}
+            OutlinedButton(onClick=restore,modifier=Modifier.fillMaxWidth()){Text("Restore from file")}
+            OutlinedButton(onClick=previous,modifier=Modifier.fillMaxWidth()){Text("Restore previous plan")}
+            Text("A restore replaces your current plan after review. One previous plan is kept on this device.",style=MaterialTheme.typography.bodySmall)
+        }
+    },confirmButton={TextButton(onClick=close){Text("Close")}})
+}
+
+@Composable private fun RestoreDialog(current:Plan,next:Plan,close:()->Unit,confirm:()->Unit){
+    AlertDialog(onDismissRequest=close,title={Text("Review restore")},text={
+        Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){
+            Text("Current plan",fontWeight=FontWeight.SemiBold)
+            Summary("Schedules",current.entries.size.toString())
+            Summary("Adjustments",current.adjustments.size.toString())
+            Summary("Opening balance",money(current.openingCents))
+            Summary("Opening date",current.openingDate.toString())
+            HorizontalDivider()
+            Text("Backup plan",fontWeight=FontWeight.SemiBold)
+            Summary("Schedules",next.entries.size.toString())
+            Summary("Adjustments",next.adjustments.size.toString())
+            Summary("Opening balance",money(next.openingCents))
+            Summary("Opening date",next.openingDate.toString())
+            Text("This replaces the full current plan, not just new bills. The app saves the current plan before replacing it. Export separately to keep more than one backup.",style=MaterialTheme.typography.bodySmall)
+        }
+    },confirmButton={TextButton(onClick=confirm){Text("Replace current plan")}},
+        dismissButton={TextButton(onClick=close){Text("Cancel")}})
 }
