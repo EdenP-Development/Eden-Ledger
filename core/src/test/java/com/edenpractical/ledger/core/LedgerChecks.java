@@ -1,0 +1,46 @@
+package com.edenpractical.ledger.core;
+import java.time.*;
+import java.util.*;
+import static com.edenpractical.ledger.core.Ledger.*;
+
+/** Same checks run locally without dependencies and in CI through JUnit. */
+public final class LedgerChecks {
+    static LocalDate d(String s){return LocalDate.parse(s);}
+    static Entry e(String id,String day,long cents,Direction direction,Repeat repeat){return new Entry(id,id,d(day),cents,direction,repeat,true);}
+    static void eq(Object a,Object b){if(!Objects.equals(a,b))throw new AssertionError(a+" != "+b);}
+    static void bad(Runnable r){try{r.run();}catch(IllegalArgumentException expected){return;}throw new AssertionError("Expected invalid input");}
+    public static void run(){
+        Entry monthly=e("bill","2024-01-31",100,Direction.EXPENSE,Repeat.MONTHLY);
+        eq(events(List.of(monthly),d("2024-02-01"),d("2024-04-30")).stream().map(x->x.date.toString()).toList(),List.of("2024-02-29","2024-03-31","2024-04-30"));
+        eq(events(List.of(monthly),d("2025-02-01"),d("2025-02-28")).get(0).date,d("2025-02-28"));
+        Entry annual=e("annual","2024-02-29",100,Direction.EXPENSE,Repeat.ANNUAL);
+        eq(events(List.of(annual),d("2025-01-01"),d("2025-12-31")).get(0).date,d("2025-02-28"));
+        Entry weekly=e("pay","2026-01-01",1000,Direction.INCOME,Repeat.WEEKLY);
+        eq(events(List.of(weekly),d("2026-01-01"),d("2026-01-31")).size(),5);
+        eq(events(List.of(weekly),d("2026-02-01"),d("2026-02-28")).size(),4);
+        Entry biweekly=e("biweekly","2026-01-01",1000,Direction.INCOME,Repeat.BIWEEKLY);
+        eq(events(List.of(biweekly),d("2026-01-01"),d("2026-01-31")).size(),3);
+        Entry bill=e("bill","2026-01-01",1200,Direction.EXPENSE,Repeat.ONCE);
+        Forecast jan=forecast(new Plan(d("2026-01-01"),500L,List.of(bill,weekly)),YearMonth.of(2026,1));
+        eq(jan.income,5000L);eq(jan.expenses,1200L);eq(jan.lowest,-700L);eq(jan.firstShortfall,d("2026-01-01"));eq(jan.closing,4300L);
+        eq(jan.lines.get(0).event.entry.direction,Direction.EXPENSE);
+        Forecast feb=forecast(new Plan(d("2026-01-01"),500L,List.of(bill,weekly)),YearMonth.of(2026,2));
+        eq(feb.opening,4300L);eq(feb.closing,8300L);
+        Forecast unknown=forecast(new Plan(d("2026-01-01"),null,List.of(bill,weekly)),YearMonth.of(2026,1));
+        eq(unknown.closing,null);eq(unknown.firstShortfall,null);eq(unknown.income,5000L);
+        Forecast mid=forecast(new Plan(d("2026-01-01"),500L,List.of(bill,weekly)),YearMonth.of(2025,12));
+        eq(mid.closing,null);
+        Entry a=e("a","2026-01-10",100,Direction.EXPENSE,Repeat.ONCE);
+        Entry b=e("b","2026-01-10",200,Direction.INCOME,Repeat.ONCE);
+        Forecast midAnchor=forecast(new Plan(d("2026-01-10"),50L,List.of(a,b,bill)),YearMonth.of(2026,1));
+        eq(midAnchor.lines.get(0).balance,null);eq(midAnchor.lines.get(1).balance,-50L);eq(midAnchor.closing,150L);
+        eq(midAnchor.lowest,-50L);eq(midAnchor.firstShortfall,d("2026-01-10"));
+        eq(forecast(new Plan(d("2026-01-15"),42L,List.of()),YearMonth.of(2026,1)).closing,42L);
+        bad(()->new Plan(d("2026-01-01"),0L,List.of(bill,bill)));
+        bad(()->e("bad","2026-01-01",-1,Direction.EXPENSE,Repeat.ONCE));
+        bad(()->e("bad","2026-01-01",MAX_CENTS+1,Direction.EXPENSE,Repeat.ONCE));
+        bad(()->e("bad","1900-01-01",1,Direction.EXPENSE,Repeat.ONCE));
+        System.out.println("Ledger checks passed");
+    }
+    public static void main(String[] args){run();}
+}

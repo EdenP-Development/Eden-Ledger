@@ -1,0 +1,134 @@
+package com.edenpractical.ledger.core;
+
+import java.time.LocalDate;
+import java.time.YearMonth;
+import java.time.temporal.ChronoUnit;
+import java.util.*;
+
+/** Pure calendar and integer-cents engine. No Android dependencies. */
+public final class Ledger {
+    private Ledger() {}
+    public static final long MAX_CENTS = 1_000_000_000L;
+    public static final LocalDate MIN_DATE = LocalDate.of(2000,1,1);
+    public static final LocalDate MAX_DATE = LocalDate.of(2100,12,31);
+    public enum Direction { INCOME, EXPENSE }
+    public enum Repeat { ONCE, WEEKLY, BIWEEKLY, MONTHLY, ANNUAL }
+    public static final class Entry {
+        public final String id, name;
+        public final LocalDate date;
+        public final long cents;
+        public final Direction direction;
+        public final Repeat repeat;
+        public final boolean estimated;
+        public Entry(String id,String name,LocalDate date,long cents,Direction direction,Repeat repeat,boolean estimated) {
+            if(id==null||id.trim().isEmpty()||id.length()>80||name==null||name.trim().isEmpty()||name.length()>100||
+               !validDate(date)||cents<=0||cents>MAX_CENTS||direction==null||repeat==null)
+                throw new IllegalArgumentException("Invalid entry");
+            this.id=id;this.name=name.trim();this.date=date;this.cents=cents;this.direction=direction;this.repeat=repeat;this.estimated=estimated;
+        }
+    }
+    public static final class Plan {
+        public final LocalDate openingDate;
+        public final Long openingCents; // null: not yet specified
+        public final List<Entry> entries;
+        public Plan(LocalDate openingDate,Long openingCents,List<Entry> entries) {
+            if(!validDate(openingDate)||openingCents!=null&&(openingCents < -MAX_CENTS||openingCents > MAX_CENTS)||
+               entries==null||entries.size()>500) throw new IllegalArgumentException("Invalid plan");
+            Set<String> ids=new HashSet<>();
+            for(Entry e: entries) if(e==null||!ids.add(e.id)) throw new IllegalArgumentException("Duplicate entry");
+            this.openingDate=openingDate;this.openingCents=openingCents;
+            this.entries=Collections.unmodifiableList(new ArrayList<>(entries));
+        }
+    }
+    public static final class Event {
+        public final Entry entry;
+        public final LocalDate date;
+        public Event(Entry entry,LocalDate date){this.entry=entry;this.date=date;}
+        public long delta(){return entry.direction==Direction.INCOME?entry.cents:-entry.cents;}
+    }
+    public static final class Line {
+        public final Event event; public final Long balance;
+        Line(Event event,Long balance){this.event=event;this.balance=balance;}
+    }
+    public static final class Forecast {
+        public final long income,expenses;
+        public final Long opening,closing,lowest;
+        public final LocalDate firstShortfall;
+        public final List<Line> lines;
+        Forecast(long income,long expenses,Long opening,Long closing,Long lowest,LocalDate firstShortfall,List<Line> lines){
+           this.income=income;this.expenses=expenses;this.opening=opening;this.closing=closing;this.lowest=lowest;this.firstShortfall=firstShortfall;
+           this.lines=Collections.unmodifiableList(lines);
+        }
+    }
+    public static boolean validDate(LocalDate date){return date!=null&&!date.isBefore(MIN_DATE)&&!date.isAfter(MAX_DATE);}
+    public static List<Event> events(List<Entry> entries,LocalDate from,LocalDate through){
+        if(!validDate(from)||!validDate(through)||through.isBefore(from))throw new IllegalArgumentException("Invalid range");
+        List<Event> result=new ArrayList<>();
+        for(Entry e:entries){
+            if(e.date.isAfter(through))continue;
+            LocalDate start=from.isAfter(e.date)?from:e.date;
+            if(e.repeat==Repeat.ONCE){if(!e.date.isBefore(from))result.add(new Event(e,e.date));continue;}
+            if(e.repeat==Repeat.WEEKLY||e.repeat==Repeat.BIWEEKLY){
+                long interval=e.repeat==Repeat.WEEKLY?7:14;
+                long days=ChronoUnit.DAYS.between(e.date,start);
+                LocalDate d=e.date.plusDays(((days+interval-1)/interval)*interval);
+                while(!d.isAfter(through)){result.add(new Event(e,d));d=d.plusDays(interval);}
+            }else{
+                long interval=e.repeat==Repeat.MONTHLY?1:12;
+                long offset=ChronoUnit.MONTHS.between(YearMonth.from(e.date),YearMonth.from(start));
+                long step=Math.max(0,offset/interval);
+                while(true){
+                    YearMonth month=YearMonth.from(e.date).plusMonths(step*interval);
+                    LocalDate d=month.atDay(Math.min(e.date.getDayOfMonth(),month.lengthOfMonth()));
+                    if(d.isAfter(through))break;
+                    if(!d.isBefore(start))result.add(new Event(e,d));
+                    step++;
+                }
+            }
+        }
+        // Conservative: expenses before deposits on the same date. Deterministic tie break.
+        result.sort(Comparator.comparing((Event e)->e.date)
+          .thenComparingInt(e->e.entry.direction==Direction.EXPENSE?0:1)
+          .thenComparing(e->e.entry.id));
+        return result;
+    }
+    public static Forecast forecast(Plan plan,YearMonth month){
+        LocalDate first=month.atDay(1), last=month.atEndOfMonth();
+        if(!validDate(first)||!validDate(last))throw new IllegalArgumentException("Invalid month");
+        Long opening=plan.openingCents;
+        if(first.isBefore(plan.openingDate))opening=null;
+        else if(opening!=null&&first.isAfter(plan.openingDate)){
+            // Prior months summed in month-sized chunks to bound memory.
+            LocalDate cursor=plan.openingDate;
+            while(cursor.isBefore(first)){
+                LocalDate end=YearMonth.from(cursor).atEndOfMonth();
+                if(!end.isBefore(first))end=first.minusDays(1);
+                for(Event e:events(plan.entries,cursor,end))opening=Math.addExact(opening,e.delta());
+                cursor=end.plusDays(1);
+            }
+        }
+        Long balance=opening,lowest=opening;
+        LocalDate shortfall=opening!=null&&opening<0?first:null;
+        long income=0,expenses=0;
+        List<Line> lines=new ArrayList<>();
+        boolean started=!first.isBefore(plan.openingDate);
+        if(!started&&!last.isBefore(plan.openingDate)&&plan.openingCents!=null){
+            lowest=plan.openingCents;
+            if(lowest<0)shortfall=plan.openingDate;
+        }
+        for(Event event:events(plan.entries,first,last)){
+            if(event.entry.direction==Direction.INCOME)income=Math.addExact(income,event.entry.cents);
+            else expenses=Math.addExact(expenses,event.entry.cents);
+            // Opening balance is valid immediately before openingDate events, not earlier.
+            if(!started&&!event.date.isBefore(plan.openingDate)){balance=plan.openingCents;started=true;}
+            if(balance!=null){
+                balance=Math.addExact(balance,event.delta());
+                if(lowest==null||balance<lowest)lowest=balance;
+                if(balance<0&&shortfall==null)shortfall=event.date;
+            }
+            lines.add(new Line(event,balance));
+        }
+        if(!started&&!last.isBefore(plan.openingDate))balance=plan.openingCents;
+        return new Forecast(income,expenses,opening,balance,lowest,shortfall,lines);
+    }
+}
