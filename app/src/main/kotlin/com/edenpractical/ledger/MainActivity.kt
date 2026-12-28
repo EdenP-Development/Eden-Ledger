@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -55,6 +56,28 @@ class MainActivity : ComponentActivity() {
     private var busy by mutableStateOf(true)
     private var writable by mutableStateOf(false)
     private var status by mutableStateOf("Loading local plan…")
+    private var importReview by mutableStateOf<ImportPreview?>(null)
+    private var importError by mutableStateOf(false)
+    private val chooseImport=registerForActivityResult(ActivityResultContracts.OpenDocument()){ uri ->
+        val current=plan
+        if(uri!=null && current!=null && writable && !busy){
+            busy=true;status="Reading import…"
+            StorageQueue.worker.execute {
+                val result=try {
+                    val text=checkNotNull(contentResolver.openInputStream(uri)).use { readImportText(it) }
+                    previewImport(text,current)
+                }catch(_:Exception){null}
+                runOnUiThread {
+                    if(!isDestroyed){
+                        busy=false
+                        status="Stored on this device"
+                        importReview=result
+                        importError=result==null
+                    }
+                }
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -77,7 +100,20 @@ class MainActivity : ComponentActivity() {
                 Scaffold { padding ->
                     val data=plan
                     if(data==null) Column(Modifier.padding(padding).padding(20.dp)) { Text(status) }
-                    else LedgerScreen(data, busy || !writable, status, Modifier.padding(padding), ::save)
+                    else {
+                        LedgerScreen(data, busy || !writable, status, Modifier.padding(padding), ::save,
+                            {chooseImport.launch(arrayOf("application/json","text/plain","application/octet-stream"))})
+                        importReview?.let { review ->
+                            ImportReviewDialog(review,{importReview=null}){ entries ->
+                                importReview=null
+                                save(Plan(data.openingDate,data.openingCents,data.entries+entries))
+                            }
+                        }
+                        if(importError) AlertDialog(onDismissRequest={importError=false},
+                            title={Text("Cannot read import")},
+                            text={Text("Choose a valid Eden Ledger import JSON file, up to 512 KB. No entries were changed.")},
+                            confirmButton={TextButton(onClick={importError=false}){Text("OK")}})
+                    }
                 }
             }
         }
@@ -105,7 +141,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Modifier, save: (Plan)->Unit) {
+private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Modifier, save: (Plan)->Unit, openImport: ()->Unit) {
     var month by remember { mutableStateOf(YearMonth.now()) }
     var add by remember { mutableStateOf<Direction?>(null) }
     var edit by remember { mutableStateOf<Entry?>(null) }
@@ -113,6 +149,9 @@ private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Mo
     var delete by remember { mutableStateOf<Entry?>(null) }
     var schedules by remember { mutableStateOf(false) }
     var details by remember { mutableStateOf(false) }
+    var viewMode by remember { mutableStateOf("List") }
+    var viewMenu by remember { mutableStateOf(false) }
+    var selectedDay by remember(month) { mutableStateOf(if(month==YearMonth.now()) LocalDate.now() else month.atDay(1)) }
     val forecast=remember(plan,month){ Ledger.forecast(plan,month) }
     val colors=MaterialTheme.colorScheme
     val groups=remember(forecast){forecast.lines.groupBy{it.event.date}}
@@ -148,6 +187,21 @@ private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Mo
                         }
                     }
                 }
+                item {
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                        Box {
+                            OutlinedButton(onClick={viewMenu=true}){Text("View: "+viewMode)}
+                            DropdownMenu(expanded=viewMenu,onDismissRequest={viewMenu=false}){
+                                listOf("List","Calendar","Pay periods","Overview").forEach { mode ->
+                                    DropdownMenuItem(text={Text(mode)},onClick={viewMode=mode;viewMenu=false})
+                                }
+                            }
+                        }
+                        Spacer(Modifier.weight(1f))
+                        if(viewMode!="Overview")TextButton(onClick={opening=true},enabled=!busy){Text(if(plan.openingCents==null)"Set balance" else "Edit balance")}
+                    }
+                }
+                if(viewMode=="Overview"){
                 item {
                     Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=colors.primaryContainer,contentColor=colors.onPrimaryContainer),
                         shape=RoundedCornerShape(20.dp)){
@@ -249,10 +303,63 @@ private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Mo
                         }
                     }
                 }
+                } else if(viewMode=="Pay periods"){
+                    item {
+                        Text("Funding windows",style=MaterialTheme.typography.titleLarge)
+                        Text("Bills on payday count before income. Last window ends at month-end.",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+                    }
+                    items(Ledger.payPeriods(forecast,month),key={it.start.toString()+":"+it.startsWithPayday}){period->
+                        OutlinedCard(Modifier.fillMaxWidth()){
+                            Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                                Text(if(period.startsWithPayday) "Payday · "+period.start.format(dateFormat) else if(period.nextPayday!=null)"Before payday" else "No payday scheduled",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
+                                Text(period.start.format(dateFormat)+" – "+period.end.format(dateFormat)+(if(period.nextPayday!=null)" · before next income" else " · month-end"),style=MaterialTheme.typography.bodySmall)
+                                Summary("Income",money(period.income))
+                                Summary("Bills",money(period.expenses))
+                                Summary("Window difference",money(period.income-period.expenses))
+                                HorizontalDivider()
+                                Summary("Opening funds",money(period.opening))
+                                Summary("Projected rollover",money(period.closing))
+                            }
+                        }
+                    }
+                } else {
+                    item {
+                        val endBalance=forecast.closing
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                            Text("Projected month-end",style=MaterialTheme.typography.bodyMedium,modifier=Modifier.weight(1f))
+                            Text(money(endBalance),style=MaterialTheme.typography.titleMedium,color=if((endBalance?:0L)<0)colors.error else colors.primary,fontWeight=FontWeight.SemiBold)
+                        }
+                        forecast.firstShortfall?.let{Text("Possible shortfall "+it.format(dateFormat),color=colors.error,style=MaterialTheme.typography.bodySmall)}
+                    }
+                    if(viewMode=="Calendar") item {
+                        LedgerCalendar(month,selectedDay,groups){selectedDay=it}
+                        Text(selectedDay.format(dayFormat),style=MaterialTheme.typography.titleMedium,modifier=Modifier.padding(top=12.dp))
+                    }
+                    val visibleGroups=if(viewMode=="Calendar")groups.filterKeys{it==selectedDay} else groups
+                    if(visibleGroups.isEmpty())item{Text(if(viewMode=="Calendar")"Nothing scheduled on this date." else "Nothing scheduled this month.",style=MaterialTheme.typography.bodyMedium)}
+                    visibleGroups.forEach{(day,lines)->
+                        if(viewMode!="Calendar")item(key="compact-day:"+day){
+                            Text(day.format(dayFormat),style=MaterialTheme.typography.labelLarge,fontWeight=FontWeight.SemiBold)
+                        }
+                        items(lines,key={"compact:"+it.event.entry.id+":"+it.event.date}){line ->
+                            val e=line.event.entry
+                            val income=e.direction==Direction.INCOME
+                            Row(Modifier.fillMaxWidth().clickable(enabled=!busy){edit=e}.heightIn(min=48.dp).padding(horizontal=4.dp,vertical=8.dp),
+                                verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                Text(e.name,style=MaterialTheme.typography.bodyLarge,modifier=Modifier.weight(1f))
+                                if(e.estimated)Text("~",style=MaterialTheme.typography.bodyMedium,color=colors.onSurfaceVariant)
+                                Text((if(income)"+" else "−")+money(e.cents),style=MaterialTheme.typography.bodyLarge,
+                                    fontWeight=FontWeight.SemiBold,color=if(income)colors.primary else colors.onSurface)
+                            }
+                            HorizontalDivider(color=colors.outlineVariant)
+                        }
+                    }
+                }
             } else {
                 item {
                     Text("Manage schedules",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold)
                     Text("Edit recurring bills or income in one place.",style=MaterialTheme.typography.bodyMedium,color=colors.onSurfaceVariant)
+                    OutlinedButton(onClick=openImport,enabled=!busy){Text("Import plan")}
                 }
                 if(plan.entries.isEmpty()) item {Text("No schedules yet. Add one below.")}
                 items(plan.entries.sortedWith(compareBy({it.date},{it.name})),key={"template:"+it.id}){e->
@@ -345,4 +452,70 @@ private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Mo
         try{val d=LocalDate.parse(date);require(Ledger.validDate(d));submit(d,if(amount.isBlank())null else parseCents(amount,true))}
         catch(_:Exception){error="Enter a valid date and balance."}
     }){Text("Save")}},dismissButton={TextButton(onClick=close){Text("Cancel")}})
+}
+
+@Composable
+private fun ImportReviewDialog(preview:ImportPreview,close:()->Unit,submit:(List<Entry>)->Unit){
+    var chosen by remember(preview){mutableStateOf(preview.ready.mapNotNull{it.entry?.id}.toSet())}
+    AlertDialog(onDismissRequest=close,title={Text("Review import")},text={
+        Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Text("${chosen.size} selected · ${preview.rows.size-preview.ready.size} need review or skipped")
+            Text("Existing schedules are never overwritten. Skipped entries remain in your original file.",style=MaterialTheme.typography.bodySmall)
+            LazyColumn(Modifier.heightIn(max=300.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                items(preview.rows){row->
+                    val entry=row.entry
+                    Row(verticalAlignment=Alignment.CenterVertically){
+                        if(entry!=null)Checkbox(checked=entry.id in chosen,onCheckedChange={checked->
+                            chosen=if(checked)chosen+entry.id else chosen-entry.id
+                        })
+                        Column(Modifier.weight(1f)){
+                            Text(row.label,style=MaterialTheme.typography.titleSmall)
+                            Text(if(entry!=null) "${entry.direction.name.lowercase()} · ${money(entry.cents)} · ${entry.date} · ${entry.repeat.label()}"+(if(entry.estimated)" · Estimate" else "") else row.reason.orEmpty(),
+                                style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    HorizontalDivider()
+                }
+            }
+        }
+    },confirmButton={TextButton(enabled=chosen.isNotEmpty(),onClick={
+        submit(preview.ready.mapNotNull{it.entry}.filter{it.id in chosen})
+    }){Text("Import ${chosen.size}")}},dismissButton={TextButton(onClick=close){Text("Cancel")}})
+}
+
+@Composable
+private fun LedgerCalendar(month:YearMonth,selected:LocalDate,groups:Map<LocalDate,List<Line>>,onSelect:(LocalDate)->Unit){
+    val colors=MaterialTheme.colorScheme
+    val offset=month.atDay(1).dayOfWeek.value%7
+    val rows=(offset+month.lengthOfMonth()+6)/7
+    Column(verticalArrangement=Arrangement.spacedBy(3.dp)){
+        Row(Modifier.fillMaxWidth()){
+            listOf("S","M","T","W","T","F","S").forEach{Text(it,Modifier.weight(1f),textAlign=TextAlign.Center,style=MaterialTheme.typography.labelSmall)}
+        }
+        for(week in 0 until rows){
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(2.dp)){
+                for(col in 0..6){
+                    val day=week*7+col-offset+1
+                    if(day !in 1..month.lengthOfMonth())Spacer(Modifier.weight(1f))
+                    else {
+                        val date=month.atDay(day)
+                        val lines=groups[date].orEmpty()
+                        val inc=lines.count{it.event.entry.direction==Direction.INCOME}
+                        val exp=lines.size-inc
+                        val active=date==selected
+                        Surface(Modifier.weight(1f).heightIn(min=54.dp).clickable{onSelect(date)}.semantics{
+                            contentDescription="${date}, ${inc} income, ${exp} bills"+(if(active)", selected" else "")
+                        },shape=RoundedCornerShape(8.dp),color=if(active)colors.primaryContainer else colors.surfaceVariant.copy(alpha=.5f)){
+                            Column(Modifier.padding(vertical=4.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
+                                Text(day.toString(),style=MaterialTheme.typography.bodyMedium,fontWeight=if(active)FontWeight.Bold else FontWeight.Normal)
+                                if(inc>0)Text("+$inc",style=MaterialTheme.typography.labelSmall,color=colors.primary)
+                                if(exp>0)Text("−$exp",style=MaterialTheme.typography.labelSmall,color=colors.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Text("+ Income events · − Bill events",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+    }
 }

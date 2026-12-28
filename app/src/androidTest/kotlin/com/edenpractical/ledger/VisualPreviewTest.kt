@@ -47,7 +47,20 @@ class VisualPreviewTest {
         try {
             assertEquals(WriteStatus.OK,store.write(Plan(first,130000L,entries)))
             ActivityScenario.launch(MainActivity::class.java).use {
-                compose.waitUntil(8000){try{compose.onNodeWithText("Projected month-end balance").fetchSemanticsNode();true}catch(_:AssertionError){false}catch(_:IllegalStateException){false}}
+                compose.waitUntil(8000){try{compose.onNodeWithText("View: List").fetchSemanticsNode();true}catch(_:AssertionError){false}catch(_:IllegalStateException){false}}
+                compose.onNodeWithText("View: List").assertIsDisplayed()
+                compose.onNodeWithText("Home payment").assertIsDisplayed()
+                capture("compact-list.png")
+                compose.onNodeWithText("View: List").performClick()
+                compose.onNodeWithText("Calendar").performClick()
+                compose.onNodeWithText("View: Calendar").assertIsDisplayed()
+                capture("calendar.png")
+                compose.onNodeWithText("View: Calendar").performClick()
+                compose.onNodeWithText("Pay periods").performClick()
+                compose.onNodeWithText("Funding windows").assertIsDisplayed()
+                capture("pay-periods.png")
+                compose.onNodeWithText("View: Pay periods").performClick()
+                compose.onNodeWithText("Overview").performClick()
                 compose.onNodeWithText("Projected month-end balance").assertIsDisplayed()
                 capture("timeline.png")
                 compose.onNodeWithText("Schedules").performClick()

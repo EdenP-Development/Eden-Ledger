@@ -47,7 +47,7 @@ jobs:
           python - <<'PY'
           from pathlib import Path
           import struct
-          for name in ('timeline.png','schedules.png','add-bill.png'):
+          for name in ('timeline.png','schedules.png','add-bill.png','compact-list.png','calendar.png','pay-periods.png'):
               p=Path('qa/visual')/name
               data=p.read_bytes()
               print(name,'bytes',len(data),'header',data[:8].hex(),flush=True)
