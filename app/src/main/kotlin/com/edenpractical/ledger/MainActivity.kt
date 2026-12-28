@@ -1,6 +1,9 @@
 package com.edenpractical.ledger
 
 import android.os.Bundle
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.ui.platform.LocalContext
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -492,6 +495,7 @@ private fun occurrenceStatus(event:Event)=when {
 
 @Composable private fun OccurrenceDialog(event:Event,existing:Adjustment?,close:()->Unit,submit:(Adjustment?)->Unit){
     val income=event.entry.direction==Direction.INCOME
+    val context=LocalContext.current
     var amount by remember(event){mutableStateOf(amountText(existing?.cents ?: event.cents))}
     var date by remember(event){mutableStateOf((existing?.date ?: event.date).toString())}
     var estimated by remember(event){mutableStateOf(existing?.estimated ?: event.estimated)}
@@ -508,6 +512,22 @@ private fun occurrenceStatus(event:Event)=when {
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text("This occurrence only · Originally "+event.originalDate.format(dateFormat),style=MaterialTheme.typography.bodySmall)
             if(event.entry.repeat!=Repeat.ONCE)Text("Other recurring dates and amounts stay unchanged.",style=MaterialTheme.typography.bodySmall)
+            event.entry.paymentAppPackage?.let { pkg ->
+                OutlinedButton(onClick={
+                    if(!launchPaymentApp(context,pkg))error="This app is unavailable. Use the payment website if saved."
+                },modifier=Modifier.fillMaxWidth()){Text("Open payment app")}
+                Text(paymentAppName(context,pkg)+" · "+pkg,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            event.entry.paymentUrl?.let { link ->
+                OutlinedButton(onClick={
+                    try {
+                        val intent=Intent(Intent.ACTION_VIEW,Uri.parse(checkNotNull(Ledger.paymentLink(link)))).addCategory(Intent.CATEGORY_BROWSABLE)
+                        context.startActivity(intent)
+                    }catch(_:Exception){error="No browser could open this payment website."}
+                },modifier=Modifier.fillMaxWidth()){Text("Open payment website")}
+                Text(link,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if(event.entry.paymentUrl!=null || event.entry.paymentAppPackage!=null) Text("Opens outside Eden Ledger. Record payments here afterwards.",style=MaterialTheme.typography.bodySmall)
             OutlinedTextField(amount,{amount=it},label={Text(if(split)"Total bill ($)" else "Amount ($)")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
             OutlinedTextField(date,{date=it},label={Text(if(split)"Due date (YYYY-MM-DD)" else "Date (YYYY-MM-DD)")},singleLine=true)
             if(!split){
@@ -569,6 +589,10 @@ private fun occurrenceStatus(event:Event)=when {
 }
 @Composable private fun EntryDialog(old:Entry?,direction:Direction,defaultDate:LocalDate,close:()->Unit,submit:(Entry)->Unit){
     var name by remember{mutableStateOf(old?.name ?: "")}
+    val context=LocalContext.current
+    var paymentUrl by remember{mutableStateOf(old?.paymentUrl ?: "")}
+    var paymentApp by remember{mutableStateOf(old?.paymentAppPackage)}
+    var chooseApp by remember{mutableStateOf(false)}
     var amount by remember{mutableStateOf(amountText(old?.cents))}
     var date by remember{mutableStateOf((old?.date ?: defaultDate).toString())}
     var repeat by remember{mutableStateOf(old?.repeat ?: Repeat.ONCE)}
@@ -589,14 +613,24 @@ private fun occurrenceStatus(event:Event)=when {
                     }
                 }
                 Row { Checkbox(checked=estimated,onCheckedChange={estimated=it});Text("Estimated amount",Modifier.padding(top=12.dp)) }
+                if(direction==Direction.EXPENSE){
+                    OutlinedButton(onClick={chooseApp=true},modifier=Modifier.fillMaxWidth()){Text(if(paymentApp==null)"Choose payment app (optional)" else "Change payment app")}
+                    paymentApp?.let { pkg ->
+                        Text(paymentAppName(context,pkg)+" · "+pkg,style=MaterialTheme.typography.bodySmall)
+                        TextButton(onClick={paymentApp=null}){Text("Remove payment app")}
+                    }
+                    OutlinedTextField(paymentUrl,{paymentUrl=it},label={Text("Payment website (optional)")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Uri))
+                    Text("Use the public HTTPS sign-in address, not a personal or session link.",style=MaterialTheme.typography.bodySmall)
+                }
                 if(error.isNotEmpty())Text(error,color=MaterialTheme.colorScheme.error)
             }
         },
         confirmButton={TextButton(onClick={
-            try{submit(Entry(old?.id ?: UUID.randomUUID().toString(),name,LocalDate.parse(date),parseCents(amount,false),direction,repeat,estimated))}
-            catch(ex:Exception){error=if(ex.message?.startsWith("Reset individual")==true) ex.message.orEmpty() else "Enter a valid name, date and positive amount (max $10,000,000)."}
+            try{submit(Entry(old?.id ?: UUID.randomUUID().toString(),name,LocalDate.parse(date),parseCents(amount,false),direction,repeat,estimated,paymentUrl,paymentApp))}
+            catch(ex:Exception){error=if(ex.message?.startsWith("Reset individual")==true) ex.message.orEmpty() else "Enter a valid name, date, positive amount and optional payment shortcuts."}
         }){Text("Save")}},
         dismissButton={TextButton(onClick=close){Text("Cancel")}})
+    if(chooseApp)PaymentAppPicker({chooseApp=false}){pkg->paymentApp=pkg;chooseApp=false}
 }
 
 @Composable private fun OpeningDialog(plan:Plan,close:()->Unit,submit:(LocalDate,Long?)->Unit){
@@ -634,6 +668,8 @@ private fun ImportReviewDialog(preview:ImportPreview,close:()->Unit,submit:(List
                             Text(row.label,style=MaterialTheme.typography.titleSmall)
                             Text(if(entry!=null) "${entry.direction.name.lowercase()} · ${money(entry.cents)} · ${entry.date} · ${entry.repeat.label()}"+(if(entry.estimated)" · Estimate" else "") else row.reason.orEmpty(),
                                 style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                            entry?.paymentUrl?.let{ Text("Payment website: "+it,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant) }
+                            entry?.paymentAppPackage?.let{ Text("Payment app: "+it,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant) }
                         }
                     }
                     HorizontalDivider()

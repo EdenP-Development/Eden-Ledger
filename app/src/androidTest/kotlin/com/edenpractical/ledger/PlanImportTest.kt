@@ -24,6 +24,16 @@ class PlanImportTest {
         val repeat=previewImport(document(row("fixture-one")+","+row("another-id")),merged)
         assertEquals(0,repeat.ready.size);assertEquals(1,merged.entries.size)
     }
+    @Test fun paymentLinksAreReviewedAndValidated(){
+        val valid=org.json.JSONObject(row("fixture-link","Fictional bill")).put("direction","EXPENSE").put("paymentUrl","https://payments.example.com/pay").put("paymentAppPackage","com.example.billing")
+        val ready=previewImport(document(valid.toString()),blank()).ready.single().entry!!
+        assertEquals("https://payments.example.com/pay",ready.paymentUrl)
+        assertEquals("com.example.billing",ready.paymentAppPackage)
+        assertTrue(previewImport(document(valid.put("paymentAppPackage","intent://example").toString()),blank()).ready.isEmpty())
+        valid.put("paymentAppPackage","com.example.billing")
+        assertTrue(previewImport(document(valid.put("paymentUrl","http://example.com").toString()),blank()).ready.isEmpty())
+        assertTrue(previewImport(document(valid.put("paymentUrl","https://example.com/pay?token=123").toString()),blank()).ready.isEmpty())
+    }
     @Test fun duplicateAndMalformedRowsAreBlocked(){
         val duplicate=previewImport(document(row("same")+","+row("same",name="Other")),blank())
         assertTrue(duplicate.ready.isEmpty())

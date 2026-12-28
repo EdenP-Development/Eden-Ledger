@@ -10,14 +10,14 @@ internal const val MAX_PLAN_RECORD_BYTES = 524288
 internal const val MAX_BACKUP_BYTES = 1048576
 private const val PREVIOUS_PLAN = "ledger.before-restore.record"
 
-/** Portable plaintext backup, distinct from additive import. Never contains credentials. */
+/** Portable plaintext backup, distinct from additive import. No credential fields; keep backups private and avoid personal/session URLs. */
 internal object BackupCodec {
     fun encode(plan: Plan): String {
         val payload=PlanCodec.encode(plan)
-        require(("eden-local\n2\n"+payload).toByteArray(Charsets.UTF_8).size<=MAX_PLAN_RECORD_BYTES)
+        require(("eden-local\n3\n"+payload).toByteArray(Charsets.UTF_8).size<=MAX_PLAN_RECORD_BYTES)
         return JSONObject().apply{
             put("format","eden-ledger-backup")
-            put("version",2)
+            put("version",3)
             put("currency","USD")
             put("plan",JSONObject(payload))
         }.toString()
@@ -26,11 +26,11 @@ internal object BackupCodec {
     fun decode(text: String): Plan {
         require(text.toByteArray(Charsets.UTF_8).size<=MAX_BACKUP_BYTES)
         val root=JSONObject(text)
-        require(root.opt("format")=="eden-ledger-backup" && (root.opt("version")==1 || root.opt("version")==2) && root.opt("currency")=="USD")
+        require(root.opt("format")=="eden-ledger-backup" && (root.opt("version")==1 || root.opt("version")==2 || root.opt("version")==3) && root.opt("currency")=="USD")
         val payload=root.getJSONObject("plan")
         // Full backups must include occurrence history, even if empty.
         require(payload.has("adjustments"))
-        val plan=if(root.opt("version")==1)PlanCodec.decodeLegacy(payload.toString()) else PlanCodec.decode(payload.toString())
+        val plan=when(root.opt("version")){1->PlanCodec.decodeLegacy(payload.toString());2->PlanCodec.decodeV2(payload.toString());else->PlanCodec.decode(payload.toString())}
         encode(plan) // reject a plan that cannot fit into the on-device record
         return plan
     }

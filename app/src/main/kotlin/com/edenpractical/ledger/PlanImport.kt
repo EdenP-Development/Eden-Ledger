@@ -58,7 +58,11 @@ internal fun previewImport(text:String,plan:Plan):ImportPreview {
                 val direction=Direction.valueOf(valAt(o,"direction") as? String ?: error("Invalid direction"))
                 val repeat=Repeat.valueOf(valAt(o,"repeat") as? String ?: error("Invalid repeat"))
                 val estimated=valAt(o,"estimated") as? Boolean ?: error("Missing estimate flag")
-                val e=Entry(id,name,LocalDate.parse(date),(amount as Number).toLong(),direction,repeat,estimated)
+                val rawLink=valAt(o,"paymentUrl")
+                require(rawLink==null || rawLink is String)
+                val rawApp=valAt(o,"paymentAppPackage")
+                require(rawApp==null || rawApp is String)
+                val e=Entry(id,name,LocalDate.parse(date),(amount as Number).toLong(),direction,repeat,estimated,rawLink as String?,rawApp as String?)
                 if(key(e) in seenKeys) ImportRow(label,null,"Possible duplicate schedule; existing entry unchanged")
                 else if(remaining<=0) ImportRow(label,null,"Plan entry limit reached")
                 else {

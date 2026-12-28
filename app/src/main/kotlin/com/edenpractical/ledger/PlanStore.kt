@@ -15,7 +15,7 @@ internal object PlanCodec : ValueCodec<Plan> {
             value.entries.forEach { e -> put(JSONObject().apply {
                 put("id", e.id); put("name", e.name); put("date", e.date.toString())
                 put("cents", e.cents); put("direction", e.direction.name); put("repeat", e.repeat.name)
-                put("estimated", e.estimated)
+                put("estimated", e.estimated); put("paymentUrl",e.paymentUrl ?: JSONObject.NULL); put("paymentAppPackage",e.paymentAppPackage ?: JSONObject.NULL)
             }) }
         })
         put("adjustments", JSONArray().apply {
@@ -34,9 +34,10 @@ internal object PlanCodec : ValueCodec<Plan> {
         require(v is Int || v is Long)
         return (v as Number).toLong()
     }
-    override fun decode(text: String): Plan = decodeVersion(text,false)
-    fun decodeLegacy(text: String): Plan = decodeVersion(text,true)
-    private fun decodeVersion(text:String,legacy:Boolean):Plan {
+    override fun decode(text: String): Plan = decodeVersion(text,3)
+    fun decodeLegacy(text: String): Plan = decodeVersion(text,1)
+    fun decodeV2(text: String): Plan = decodeVersion(text,2)
+    private fun decodeVersion(text:String,version:Int):Plan {
         val o = JSONObject(text)
         require(o.has("openingCents"))
         val opening = if (o.isNull("openingCents")) null else whole(o, "openingCents")
@@ -44,17 +45,23 @@ internal object PlanCodec : ValueCodec<Plan> {
         require(a.length() <= 500)
         val entries = (0 until a.length()).map { i ->
             val e = a.getJSONObject(i)
+            val url=if(version<3){require(!e.has("paymentUrl"));null}else{
+                require(e.has("paymentUrl"));if(e.isNull("paymentUrl"))null else e.get("paymentUrl") as? String ?: error("Invalid payment URL")
+            }
+            val app=if(version<3){require(!e.has("paymentAppPackage"));null}else{
+                require(e.has("paymentAppPackage"));if(e.isNull("paymentAppPackage"))null else e.get("paymentAppPackage") as? String ?: error("Invalid payment app")
+            }
             Entry(e.getString("id"), e.getString("name"), LocalDate.parse(e.getString("date")),
                 whole(e,"cents"), Direction.valueOf(e.getString("direction")),
-                Repeat.valueOf(e.getString("repeat")), e.getBoolean("estimated"))
+                Repeat.valueOf(e.getString("repeat")), e.getBoolean("estimated"),url,app)
         }
         // Older v1 records did not include adjustments. Future malformed values fail closed.
-        val adjustments = if(legacy && !o.has("adjustments")) emptyList() else {
+        val adjustments = if(version==1 && !o.has("adjustments")) emptyList() else {
             val array = o.getJSONArray("adjustments")
             require(array.length() <= 2000)
             (0 until array.length()).map { i ->
                 val a = array.getJSONObject(i)
-                val payments=if(legacy){require(!a.has("payments"));emptyList()}else{
+                val payments=if(version==1){require(!a.has("payments"));emptyList()}else{
                     val items=a.getJSONArray("payments");require(items.length()<=50)
                     (0 until items.length()).map{j->val p=items.getJSONObject(j);Payment(p.getString("id"),LocalDate.parse(p.getString("date")),whole(p,"cents"))}
                 }
@@ -67,6 +74,6 @@ internal object PlanCodec : ValueCodec<Plan> {
 }
 
 internal fun planStore(directory: File, filename: String = "ledger.record") = LocalStore(
-    AtomicRecordBackend(File(directory,filename)), 2, PlanCodec,
+    AtomicRecordBackend(File(directory,filename)), 3, PlanCodec,
     { Plan(LocalDate.now().coerceIn(Ledger.MIN_DATE, Ledger.MAX_DATE), null, emptyList()) },
-    { true }, MAX_PLAN_RECORD_BYTES, 1, PlanCodec::decodeLegacy)
+    { true }, MAX_PLAN_RECORD_BYTES, mapOf(1 to PlanCodec::decodeLegacy,2 to PlanCodec::decodeV2))

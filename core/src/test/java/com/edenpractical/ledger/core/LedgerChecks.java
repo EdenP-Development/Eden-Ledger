@@ -115,6 +115,29 @@ public final class LedgerChecks {
         eq(forecast(fully,YearMonth.of(2026,3)).expenses,16000L);
         bad(()->new Adjustment("split",d("2026-02-10"),d("2026-02-10"),10000,false,false,List.of(part1,part1)));
         bad(()->new Adjustment("split",d("2026-02-10"),d("2026-02-10"),1000,false,false,List.of(part1)));
+        eq(paymentLink(null),null);eq(paymentLink("  "),null);
+        eq(paymentLink(" HTTPS://Payments.Example.com:443/pay "), "https://payments.example.com/pay");
+        bad(()->paymentLink("http://example.com/pay"));
+        bad(()->paymentLink("https://user:secret@example.com/pay"));
+        bad(()->paymentLink("https://example.com/pay?token=123"));
+        bad(()->paymentLink("https://example.com/pay#session"));
+        bad(()->paymentLink("javascript:alert(1)"));
+        bad(()->paymentLink("https://localhost/pay"));
+        bad(()->paymentLink("https://127.0.0.1/pay"));
+        bad(()->paymentLink("https://example.com:8443/pay"));
+        Entry linked=new Entry("utility-link","Synthetic bill",d("2026-01-01"),5000,Direction.EXPENSE,Repeat.MONTHLY,false,"https://payments.example.com/pay");
+        eq(linked.paymentUrl,"https://payments.example.com/pay");
+        eq(forecast(new Plan(d("2026-01-01"),10000L,List.of(linked)),YearMonth.of(2026,1)).expenses,5000L);
+        bad(()->new Entry("income-link","Synthetic income",d("2026-01-01"),5000,Direction.INCOME,Repeat.MONTHLY,false,"https://example.com/pay"));
+        eq(paymentApp(null),null);eq(paymentApp("  "),null);
+        eq(paymentApp(" com.example.billing "),"com.example.billing");
+        bad(()->paymentApp("intent://example"));
+        bad(()->paymentApp("com.example/.Activity"));
+        bad(()->paymentApp("com..example"));
+        Entry appLinked=new Entry("utility-app","Synthetic bill",d("2026-01-01"),5000,Direction.EXPENSE,Repeat.MONTHLY,false,"https://payments.example.com/pay","com.example.billing");
+        eq(appLinked.paymentAppPackage,"com.example.billing");
+        eq(forecast(new Plan(d("2026-01-01"),10000L,List.of(appLinked)),YearMonth.of(2026,1)).expenses,5000L);
+        bad(()->new Entry("income-app","Synthetic income",d("2026-01-01"),5000,Direction.INCOME,Repeat.MONTHLY,false,null,"com.example.billing"));
         System.out.println("Ledger checks passed");
     }
     public static void main(String[] args){run();}

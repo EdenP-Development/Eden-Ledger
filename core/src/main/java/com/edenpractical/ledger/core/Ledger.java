@@ -1,6 +1,7 @@
 package com.edenpractical.ledger.core;
 
 import java.time.LocalDate;
+import java.net.URI;
 import java.time.YearMonth;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
@@ -13,6 +14,27 @@ public final class Ledger {
     public static final LocalDate MAX_DATE = LocalDate.of(2100,12,31);
     public enum Direction { INCOME, EXPENSE }
     public enum Repeat { ONCE, WEEKLY, BIWEEKLY, MONTHLY, ANNUAL }
+    /** Public sign-in page only, no URL credentials, fragments or query/session tokens. */
+    public static String paymentLink(String input){
+        if(input==null||input.trim().isEmpty())return null;
+        String value=input.trim();
+        if(value.length()>512)throw new IllegalArgumentException("Payment link too long");
+        URI uri=URI.create(value);
+        String host=uri.getHost();
+        if(!"https".equalsIgnoreCase(uri.getScheme())||host==null||host.indexOf('.')<=0||
+           !host.matches("[A-Za-z0-9.-]+")||host.matches("[0-9.]+")||uri.getUserInfo()!=null||
+           uri.getRawQuery()!=null||uri.getRawFragment()!=null||(uri.getPort()!=-1&&uri.getPort()!=443))
+            throw new IllegalArgumentException("Use a clean HTTPS payment website without login/session tokens");
+        return "https://"+host.toLowerCase(Locale.ROOT)+(uri.getRawPath()==null?"":uri.getRawPath());
+    }
+    /** Android launcher package, never an arbitrary intent or component name. */
+    public static String paymentApp(String input){
+        if(input==null||input.trim().isEmpty())return null;
+        String value=input.trim();
+        if(value.length()>200||!value.matches("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+"))
+            throw new IllegalArgumentException("Invalid payment app package");
+        return value;
+    }
     public static final class Entry {
         public final String id, name;
         public final LocalDate date;
@@ -20,10 +42,20 @@ public final class Ledger {
         public final Direction direction;
         public final Repeat repeat;
         public final boolean estimated;
+        public final String paymentUrl, paymentAppPackage;
         public Entry(String id,String name,LocalDate date,long cents,Direction direction,Repeat repeat,boolean estimated) {
+            this(id,name,date,cents,direction,repeat,estimated,null);
+        }
+        public Entry(String id,String name,LocalDate date,long cents,Direction direction,Repeat repeat,boolean estimated,String paymentUrl) {
+            this(id,name,date,cents,direction,repeat,estimated,paymentUrl,null);
+        }
+        public Entry(String id,String name,LocalDate date,long cents,Direction direction,Repeat repeat,boolean estimated,String paymentUrl,String paymentAppPackage) {
             if(id==null||id.trim().isEmpty()||id.length()>80||name==null||name.trim().isEmpty()||name.length()>100||
                !validDate(date)||cents<=0||cents>MAX_CENTS||direction==null||repeat==null)
                 throw new IllegalArgumentException("Invalid entry");
+            this.paymentUrl=paymentLink(paymentUrl);
+            this.paymentAppPackage=paymentApp(paymentAppPackage);
+            if((this.paymentUrl!=null||this.paymentAppPackage!=null)&&direction!=Direction.EXPENSE)throw new IllegalArgumentException("Payment link belongs to a bill");
             this.id=id;this.name=name.trim();this.date=date;this.cents=cents;this.direction=direction;this.repeat=repeat;this.estimated=estimated;
         }
     }

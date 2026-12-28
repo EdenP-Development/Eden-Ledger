@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -42,7 +43,7 @@ class VisualPreviewTest {
         assertFalse(File(files,"ledger.before-restore.record").exists())
         val first=YearMonth.now().atDay(1)
         val entries=listOf(
-            Entry("fixture-home","Home payment",first,120000,Direction.EXPENSE,Repeat.MONTHLY,false),
+            Entry("fixture-home","Home payment",first,120000,Direction.EXPENSE,Repeat.MONTHLY,false,"https://payments.example.com/pay","com.example.syntheticbilling"),
             Entry("fixture-pay","Weekly payday",first.plusDays(2),65000,Direction.INCOME,Repeat.WEEKLY,true),
             Entry("fixture-power","Electricity",first.minusMonths(3).plusDays(3),9800,Direction.EXPENSE,Repeat.MONTHLY,true),
             Entry("fixture-water","Water",first.plusDays(6),4200,Direction.EXPENSE,Repeat.MONTHLY,true),
@@ -65,12 +66,18 @@ class VisualPreviewTest {
                 compose.onNodeWithText("Home payment").performClick()
                 compose.onNodeWithText("Save occurrence").assertIsDisplayed()
                 capture("edit-occurrence.png")
-                compose.onNodeWithContentDescription("Mark paid").performClick()
+                compose.onNodeWithText("Open payment app").assertIsDisplayed()
+                compose.onNodeWithText("Open payment website").assertIsDisplayed()
+                capture("payment-shortcuts.png")
+                compose.onNodeWithText("Open payment app").performClick()
+                compose.onNodeWithText("This app is unavailable. Use the payment website if saved.").assertExists()
+                assertFalse(store.read().value.adjustments.any{it.entryId=="fixture-home"})
+                compose.onNodeWithContentDescription("Mark paid").performScrollTo().performClick()
                 compose.onNodeWithText("Save occurrence").performClick()
                 compose.waitUntil(8000){try{compose.onNodeWithText("Paid").fetchSemanticsNode();true}catch(_:AssertionError){false}catch(_:IllegalStateException){false}}
                 assertTrue(store.read().value.adjustments.single{it.entryId=="fixture-home"}.settled)
                 compose.onNodeWithText("Home payment").performClick()
-                compose.onNodeWithText("Reset this occurrence").performClick()
+                compose.onNodeWithText("Reset this occurrence").performScrollTo().performClick()
                 compose.waitUntil(8000){try{compose.onNodeWithText("Paid").assertDoesNotExist();true}catch(_:AssertionError){false}}
                 assertEquals(history.size,store.read().value.adjustments.size)
                 compose.onNodeWithText("Split bill").performClick()
@@ -113,6 +120,10 @@ class VisualPreviewTest {
                 compose.onNodeWithText("+ Bill").performClick()
                 compose.onNodeWithText("Add bill").assertIsDisplayed()
                 capture("add-bill.png")
+                compose.onNodeWithText("Choose payment app (optional)").performScrollTo().performClick()
+                compose.onNodeWithText("Choose payment app").assertIsDisplayed()
+                capture("payment-app-picker.png")
+                compose.onNodeWithText("Close app picker").performClick()
                 compose.onNodeWithText("Cancel").performClick()
             }
         } finally {
