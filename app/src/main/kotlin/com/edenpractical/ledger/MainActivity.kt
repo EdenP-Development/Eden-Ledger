@@ -5,6 +5,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -12,6 +17,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -61,7 +72,8 @@ class MainActivity : ComponentActivity() {
             }
         }
         setContent {
-            MaterialTheme(colorScheme=lightColorScheme(primary=Color(0xFF23684F),secondary=Color(0xFF48665C))) {
+            val theme = if(isSystemInDarkTheme()) darkColorScheme(primary=Color(0xFF9BD5B9),secondary=Color(0xFFB4CCC1),tertiary=Color(0xFFE6BE87),primaryContainer=Color(0xFF174E3C),onPrimaryContainer=Color(0xFFD2F4E2)) else lightColorScheme(primary=Color(0xFF23684F),secondary=Color(0xFF48665C),tertiary=Color(0xFF9A611F),primaryContainer=Color(0xFFE0F2E8),onPrimaryContainer=Color(0xFF15392A),surface=Color(0xFFF9FBF8),background=Color(0xFFF9FBF8))
+            MaterialTheme(colorScheme=theme) {
                 Scaffold { padding ->
                     val data=plan
                     if(data==null) Column(Modifier.padding(padding).padding(20.dp)) { Text(status) }
@@ -99,82 +111,177 @@ private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Mo
     var edit by remember { mutableStateOf<Entry?>(null) }
     var opening by remember { mutableStateOf(false) }
     var delete by remember { mutableStateOf<Entry?>(null) }
+    var schedules by remember { mutableStateOf(false) }
+    var details by remember { mutableStateOf(false) }
     val forecast=remember(plan,month){ Ledger.forecast(plan,month) }
-    val warningColor=MaterialTheme.colorScheme.error
-    LazyColumn(modifier.fillMaxSize().padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(10.dp),
-        contentPadding=PaddingValues(vertical=16.dp)) {
-        item {
-            Text("Eden Ledger",style=MaterialTheme.typography.headlineMedium)
-            Text("Disposable QA • synthetic data only",style=MaterialTheme.typography.labelMedium)
-            Text(status,style=MaterialTheme.typography.bodySmall)
-        }
-        item {
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-                OutlinedButton(onClick={month=month.minusMonths(1)},enabled=month.year>2000||month.monthValue>1){Text("Previous")}
-                Text(month.format(monthFormat),style=MaterialTheme.typography.titleMedium,modifier=Modifier.padding(top=12.dp))
-                OutlinedButton(onClick={month=month.plusMonths(1)},enabled=month.year<2100||month.monthValue<12){Text("Next")}
+    val colors=MaterialTheme.colorScheme
+    val groups=remember(forecast){forecast.lines.groupBy{it.event.date}}
+    val dayFormat=remember{DateTimeFormatter.ofPattern("EEE, MMM d",Locale.US)}
+    Column(modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(top=10.dp,bottom=4.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                Text("Eden Ledger",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
+                Text("QA preview",style=MaterialTheme.typography.labelSmall,color=colors.onSurfaceVariant)
             }
-        }
-        item {
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                    Text("Monthly forecast",style=MaterialTheme.typography.titleMedium)
-                    Summary("Expected income",money(forecast.income))
-                    Summary("Planned expenses",money(forecast.expenses))
-                    Summary("Monthly difference",money(forecast.income-forecast.expenses))
-                    HorizontalDivider()
-                    Summary("Opening balance",money(forecast.opening))
-                    Summary("Projected closing",money(forecast.closing))
-                    Summary("Lowest projected",money(forecast.lowest))
-                    forecast.firstShortfall?.let { Text("Possible shortfall "+it.format(dateFormat),color=warningColor) }
-                    if(plan.openingCents==null) Text("Set an opening balance to calculate available money.")
-                    else if(month==YearMonth.from(plan.openingDate)&&plan.openingDate.dayOfMonth!=1)
-                        Text("Balance forecast begins "+plan.openingDate.format(dateFormat)+"; earlier entries count in monthly totals only.")
-                    Text("Bills are counted before income on the same day. Forecasts are not confirmed bank balances.",style=MaterialTheme.typography.bodySmall)
-                    OutlinedButton(onClick={opening=true},enabled=!busy){Text("Set opening balance")}
-                }
-            }
-        }
-        item {
+            Text(if(busy || status.contains("not confirmed")) status else "Local plan · Synthetic data only",
+                style=MaterialTheme.typography.bodySmall,color=if(status.contains("not confirmed")) colors.error else colors.onSurfaceVariant)
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                Button(onClick={add=Direction.INCOME},enabled=!busy,modifier=Modifier.weight(1f)){Text("+ Income")}
-                Button(onClick={add=Direction.EXPENSE},enabled=!busy,modifier=Modifier.weight(1f)){Text("+ Bill")}
+                FilterChip(selected=!schedules,onClick={schedules=false},label={Text("Timeline")},modifier=Modifier.weight(1f))
+                FilterChip(selected=schedules,onClick={schedules=true},label={Text("Schedules")},modifier=Modifier.weight(1f))
             }
         }
-        item { Text("Timeline",style=MaterialTheme.typography.titleLarge) }
-        if(forecast.lines.isEmpty()) item { Text("Nothing scheduled for this month.") }
-        items(forecast.lines,key={it.event.entry.id+":"+it.event.date}) { line ->
-            val e=line.event.entry
-            val color=if(e.direction==Direction.INCOME) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-            Card(Modifier.fillMaxWidth().clickable(enabled=!busy){edit=e}){
-                Row(Modifier.padding(14.dp),horizontalArrangement=Arrangement.spacedBy(10.dp)){
-                    Column(Modifier.weight(1f)){
-                        Text(line.event.date.format(dateFormat),style=MaterialTheme.typography.labelMedium)
-                        Text(e.name,style=MaterialTheme.typography.titleMedium)
-                        Text(e.repeat.label()+(if(e.estimated)" · Estimated" else " · Planned"),style=MaterialTheme.typography.bodySmall)
+        HorizontalDivider()
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(10.dp),
+            contentPadding=PaddingValues(top=12.dp,bottom=16.dp)) {
+            if(!schedules) {
+                item {
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                        TextButton(onClick={month=month.minusMonths(1)},enabled=month.year>2000||month.monthValue>1,
+                            modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Previous month"}) {
+                            Text("‹",style=MaterialTheme.typography.headlineSmall)
+                        }
+                        Text(month.format(monthFormat),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold,
+                            modifier=Modifier.weight(1f),textAlign=TextAlign.Center)
+                        TextButton(onClick={month=month.plusMonths(1)},enabled=month.year<2100||month.monthValue<12,
+                            modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Next month"}) {
+                            Text("›",style=MaterialTheme.typography.headlineSmall)
+                        }
                     }
-                    Column {
-                        Text((if(e.direction==Direction.INCOME) "+" else "−")+money(e.cents),color=color)
-                        Text("After: "+money(line.balance),style=MaterialTheme.typography.bodySmall,
-                            color=if((line.balance ?: 0L)<0) warningColor else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                item {
+                    Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=colors.primaryContainer,contentColor=colors.onPrimaryContainer),
+                        shape=RoundedCornerShape(20.dp)){
+                        Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                            Text("Projected month-end balance",style=MaterialTheme.typography.labelLarge)
+                            Text(money(forecast.closing),style=MaterialTheme.typography.headlineLarge,fontWeight=FontWeight.SemiBold)
+                            if(forecast.closing==null) Text("Set an opening balance to start forecasting.",style=MaterialTheme.typography.bodySmall)
+                            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                                Column(Modifier.weight(1f)){
+                                    Text("Expected income",style=MaterialTheme.typography.labelMedium)
+                                    Text(money(forecast.income),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
+                                }
+                                Column(Modifier.weight(1f)){
+                                    Text("Planned expenses",style=MaterialTheme.typography.labelMedium)
+                                    Text(money(forecast.expenses),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
+                                }
+                            }
+                            if(forecast.income>0 || forecast.expenses>0){
+                                val total=(forecast.income+forecast.expenses).toDouble()
+                                val share=(forecast.income/total).toFloat()
+                                Row(Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(8.dp)).semantics{
+                                    contentDescription="Relative income and expense totals"
+                                }){
+                                    if(share>0f)Box(Modifier.weight(share).fillMaxHeight().background(colors.primary))
+                                    if(share<1f)Box(Modifier.weight(1f-share).fillMaxHeight().background(colors.tertiary))
+                                }
+                            }
+                            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                                Text("Opening: "+money(forecast.opening),style=MaterialTheme.typography.bodySmall,modifier=Modifier.weight(1f))
+                                TextButton(onClick={opening=true},enabled=!busy){Text(if(plan.openingCents==null)"Set balance" else "Edit balance")}
+                            }
+                        }
+                    }
+                }
+                forecast.firstShortfall?.let { date ->
+                    item {
+                        Card(colors=CardDefaults.cardColors(containerColor=colors.errorContainer,contentColor=colors.onErrorContainer),
+                            modifier=Modifier.fillMaxWidth()){
+                            Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                                Text("Possible shortfall · "+date.format(dateFormat),style=MaterialTheme.typography.titleSmall,fontWeight=FontWeight.SemiBold)
+                                Text("Lowest projected balance: "+money(forecast.lowest),style=MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
+                }
+                item {
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                        Text("Monthly timeline",style=MaterialTheme.typography.titleLarge,modifier=Modifier.weight(1f))
+                        TextButton(onClick={details=!details}){Text(if(details)"Less" else "Details")}
+                    }
+                    if(details){
+                        Column(verticalArrangement=Arrangement.spacedBy(4.dp)){
+                            Summary("Monthly difference",money(forecast.income-forecast.expenses))
+                            Summary("Lowest projected",money(forecast.lowest))
+                            if(month==YearMonth.from(plan.openingDate)&&plan.openingDate.dayOfMonth!=1)
+                                Text("Balance forecast begins "+plan.openingDate.format(dateFormat)+". Earlier entries count in monthly totals only.",style=MaterialTheme.typography.bodySmall)
+                            Text("Bills are counted before income on the same day. Forecasts are not confirmed bank balances.",style=MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+                if(groups.isEmpty()) item {
+                    Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=colors.surfaceVariant)){
+                        Column(Modifier.padding(20.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                            Text("Nothing scheduled yet",style=MaterialTheme.typography.titleMedium)
+                            Text("Add a payday or bill below. Recurring schedules will appear automatically.",style=MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+                groups.forEach { (day,lines) ->
+                    item(key="day:"+day){
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                            Text(day.format(dayFormat),style=MaterialTheme.typography.labelLarge,fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
+                            Text("After day: "+money(lines.last().balance),style=MaterialTheme.typography.labelMedium,
+                                color=if((lines.last().balance?:0L)<0)colors.error else colors.onSurfaceVariant)
+                        }
+                    }
+                    items(lines,key={it.event.entry.id+":"+it.event.date}) { line ->
+                        val e=line.event.entry
+                        val income=e.direction==Direction.INCOME
+                        val color=if(income) colors.primary else colors.onSurface
+                        Surface(modifier=Modifier.fillMaxWidth().clickable(enabled=!busy){edit=e},shape=RoundedCornerShape(14.dp),
+                            color=colors.surfaceVariant.copy(alpha=0.55f)){
+                            Row(Modifier.padding(12.dp),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically){
+                                Surface(shape=RoundedCornerShape(10.dp),color=if(income)colors.primaryContainer else colors.secondaryContainer){
+                                    Box(Modifier.size(38.dp),contentAlignment=Alignment.Center){
+                                        Text(if(income)"+" else "−",style=MaterialTheme.typography.titleLarge,color=if(income)colors.onPrimaryContainer else colors.onSecondaryContainer)
+                                    }
+                                }
+                                Column(Modifier.weight(1f)){
+                                    Text(e.name,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Medium)
+                                    Text(e.repeat.label()+(if(e.estimated)" · Estimate" else " · Planned"),style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+                                }
+                                Column(horizontalAlignment=Alignment.End){
+                                    Text((if(income)"+" else "−")+money(e.cents),style=MaterialTheme.typography.titleMedium,color=color,fontWeight=FontWeight.SemiBold)
+                                    if(line.balance!=null)Text("After "+money(line.balance),style=MaterialTheme.typography.labelSmall,
+                                        color=if((line.balance?:0L)<0)colors.error else colors.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                item {
+                    Text("Manage schedules",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold)
+                    Text("Edit recurring bills or income in one place.",style=MaterialTheme.typography.bodyMedium,color=colors.onSurfaceVariant)
+                }
+                if(plan.entries.isEmpty()) item {Text("No schedules yet. Add one below.")}
+                items(plan.entries.sortedWith(compareBy({it.date},{it.name})),key={"template:"+it.id}){e->
+                    OutlinedCard(Modifier.fillMaxWidth()){
+                        Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                Text(e.name,style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f))
+                                Text((if(e.direction==Direction.INCOME)"+" else "−")+money(e.cents),style=MaterialTheme.typography.titleMedium)
+                            }
+                            Text(e.date.toString()+" · "+e.repeat.label()+(if(e.estimated)" · Estimate" else ""),style=MaterialTheme.typography.bodySmall)
+                            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
+                                TextButton(onClick={edit=e},enabled=!busy){Text("Edit")}
+                                TextButton(onClick={delete=e},enabled=!busy){Text("Delete",color=colors.error)}
+                            }
+                        }
                     }
                 }
             }
         }
-        item { HorizontalDivider();Text("Manage scheduled entries",style=MaterialTheme.typography.titleMedium) }
-        items(plan.entries,key={"template:"+it.id}){e->
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
-                Column(Modifier.weight(1f).padding(vertical=8.dp)){
-                    Text(e.name);Text(e.date.toString()+" · "+e.repeat.label(),style=MaterialTheme.typography.bodySmall)
-                }
-                TextButton(onClick={edit=e},enabled=!busy){Text("Edit")}
-                TextButton(onClick={delete=e},enabled=!busy){Text("Delete")}
+        Surface(tonalElevation=3.dp) {
+            Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=10.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                OutlinedButton(onClick={add=Direction.INCOME},enabled=!busy,modifier=Modifier.weight(1f).heightIn(min=48.dp)){Text("+ Income")}
+                Button(onClick={add=Direction.EXPENSE},enabled=!busy,modifier=Modifier.weight(1f).heightIn(min=48.dp)){Text("+ Bill")}
             }
         }
     }
     val kind=add
     val old=edit
-    if(kind!=null||old!=null) EntryDialog(old,kind ?: old!!.direction,month.atDay(1),{add=null;edit=null}){e->
+    if(kind!=null||old!=null) EntryDialog(old,kind ?: old!!.direction,if(month==YearMonth.now())LocalDate.now() else month.atDay(1),{add=null;edit=null}){e->
         save(Plan(plan.openingDate,plan.openingCents,plan.entries.filterNot{it.id==e.id}+e))
         add=null;edit=null
     }
@@ -201,7 +308,7 @@ private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Mo
     var error by remember{mutableStateOf("")}
     AlertDialog(onDismissRequest=close,title={Text(if(old!=null)"Edit schedule" else if(direction==Direction.INCOME)"Add income" else "Add bill")},
         text={
-            Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
                 if(old!=null && old.repeat!=Repeat.ONCE) Text("Editing changes the entire projected schedule.")
                 OutlinedTextField(name,{name=it},label={Text("Name")},singleLine=true)
                 OutlinedTextField(amount,{amount=it},label={Text("Amount ($)")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))

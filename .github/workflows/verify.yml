@@ -38,7 +38,26 @@ jobs:
           profile: pixel_5
           emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -camera-back none -camera-front none
           disable-animations: true
-          script: gradle --no-daemon :app:connectedDebugAndroidTest
+          script: |
+            gradle --no-daemon :app:connectedDebugAndroidTest
+            mkdir -p qa/visual
+            adb exec-out run-as com.edenpractical.ledger.debug cat files/visual-qa/timeline.png > qa/visual/timeline.png
+            adb exec-out run-as com.edenpractical.ledger.debug cat files/visual-qa/schedules.png > qa/visual/schedules.png
+            adb exec-out run-as com.edenpractical.ledger.debug cat files/visual-qa/add-bill.png > qa/visual/add-bill.png
+      - name: Verify native PNG captures
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import struct
+          for name in ('timeline.png','schedules.png','add-bill.png'):
+              p=Path('qa/visual')/name
+              data=p.read_bytes()
+              if len(data)<10000 or data[:8]!=b'\\x89PNG\\r\\n\\x1a\\n':
+                  raise SystemExit(f'invalid capture {name}')
+              w,h=struct.unpack('>II',data[16:24])
+              if w<400 or h<600: raise SystemExit(f'invalid dimensions {name}: {w}x{h}')
+              print(name,w,h,len(data))
+          PY
       - name: Verify QA package and name artifact
         run: |
           set -eu
@@ -51,6 +70,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Eden-Ledger-disposable-QA
-          path: qa/Eden-Ledger-disposable-QA.apk
+          path: qa/
           if-no-files-found: error
           retention-days: 7
