@@ -411,7 +411,8 @@ private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Mo
                             Row(Modifier.fillMaxWidth().clickable(enabled=!busy){occurrence=line.event}.heightIn(min=48.dp).padding(horizontal=4.dp,vertical=8.dp),
                                 verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                                 Text(e.name,style=MaterialTheme.typography.bodyLarge,modifier=Modifier.weight(1f))
-                                if(line.event.settled)Text(if(income)"Received" else "Paid",style=MaterialTheme.typography.labelSmall,color=colors.primary)
+                                if(line.event.splitRemainder)Text("Remaining",style=MaterialTheme.typography.labelSmall,color=colors.onSurfaceVariant)
+                                else if(line.event.settled)Text(if(line.event.paymentId!=null)"Payment" else if(income)"Received" else "Paid",style=MaterialTheme.typography.labelSmall,color=colors.primary)
                                 else if(line.event.estimated)Text("~",style=MaterialTheme.typography.bodyMedium,color=colors.onSurfaceVariant)
                                 Text((if(income)"+" else "−")+money(line.event.cents),style=MaterialTheme.typography.bodyLarge,
                                     fontWeight=FontWeight.SemiBold,color=if(income)colors.primary else colors.onSurface)
@@ -464,8 +465,8 @@ private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Mo
         add=null;edit=null
     }
     occurrence?.let { event ->
-        OccurrenceDialog(event,plan.adjustments.any{it.key()==event.key()},{occurrence=null}){ adjustment ->
-            val updated=plan.adjustments.filterNot{it.key()==event.key()}+listOfNotNull(adjustment)
+        OccurrenceDialog(event,plan.adjustments.firstOrNull{it.key()==event.occurrenceKey()},{occurrence=null}){ adjustment ->
+            val updated=plan.adjustments.filterNot{it.key()==event.occurrenceKey()}+listOfNotNull(adjustment)
             save(Plan(plan.openingDate,plan.openingCents,plan.entries,updated))
             occurrence=null
         }
@@ -482,40 +483,85 @@ private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Mo
     }
 }
 private fun occurrenceStatus(event:Event)=when {
+    event.splitRemainder -> "Remaining"
+    event.paymentId!=null -> "Payment recorded"
     event.settled -> if(event.entry.direction==Direction.INCOME)"Received" else "Paid"
     event.estimated -> "Estimate"
     else -> "Confirmed amount"
 }
 
-@Composable private fun OccurrenceDialog(event:Event,adjusted:Boolean,close:()->Unit,submit:(Adjustment?)->Unit){
+@Composable private fun OccurrenceDialog(event:Event,existing:Adjustment?,close:()->Unit,submit:(Adjustment?)->Unit){
     val income=event.entry.direction==Direction.INCOME
-    var amount by remember(event){mutableStateOf(amountText(event.cents))}
-    var date by remember(event){mutableStateOf(event.date.toString())}
-    var estimated by remember(event){mutableStateOf(event.estimated)}
-    var settled by remember(event){mutableStateOf(event.settled)}
+    var amount by remember(event){mutableStateOf(amountText(existing?.cents ?: event.cents))}
+    var date by remember(event){mutableStateOf((existing?.date ?: event.date).toString())}
+    var estimated by remember(event){mutableStateOf(existing?.estimated ?: event.estimated)}
+    var settled by remember(event){mutableStateOf(existing?.settled ?: event.settled)}
+    var split by remember(event){mutableStateOf(existing?.payments?.isNotEmpty()==true)}
+    var payments by remember(event){mutableStateOf(existing?.payments?.toList() ?: emptyList<Payment>())}
+    var paymentAmount by remember(event){mutableStateOf("")}
+    var paymentDate by remember(event){mutableStateOf(LocalDate.now().toString())}
+    var resetConfirm by remember(event){mutableStateOf(false)}
     var error by remember(event){mutableStateOf("")}
+    val paid=payments.sumOf{it.cents}
+    val total=runCatching{parseCents(amount,false)}.getOrNull()
     AlertDialog(onDismissRequest=close,title={Text(event.entry.name)},text={
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text("This occurrence only · Originally "+event.originalDate.format(dateFormat),style=MaterialTheme.typography.bodySmall)
             if(event.entry.repeat!=Repeat.ONCE)Text("Other recurring dates and amounts stay unchanged.",style=MaterialTheme.typography.bodySmall)
-            OutlinedTextField(amount,{amount=it},label={Text("Amount ($)")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
-            OutlinedTextField(date,{date=it},label={Text("Date (YYYY-MM-DD)")},singleLine=true)
-            Row(verticalAlignment=Alignment.CenterVertically){
-                Checkbox(checked=estimated,onCheckedChange={estimated=it;if(it)settled=false},enabled=!settled)
-                Text("Estimated amount")
+            OutlinedTextField(amount,{amount=it},label={Text(if(split)"Total bill ($)" else "Amount ($)")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
+            OutlinedTextField(date,{date=it},label={Text(if(split)"Due date (YYYY-MM-DD)" else "Date (YYYY-MM-DD)")},singleLine=true)
+            if(!split){
+                Row(verticalAlignment=Alignment.CenterVertically){
+                    Checkbox(checked=estimated,onCheckedChange={estimated=it;if(it)settled=false},enabled=!settled)
+                    Text("Estimated amount")
+                }
+                Row(verticalAlignment=Alignment.CenterVertically){
+                    Checkbox(checked=settled,onCheckedChange={settled=it;if(it)estimated=false},modifier=Modifier.semantics{contentDescription=if(income)"Mark received" else "Mark paid"})
+                    Text(if(income)"Received" else "Paid")
+                }
+                if(settled)Text("Enter the actual amount and date. It is counted once in your plan.",style=MaterialTheme.typography.bodySmall)
+                if(!income && !settled)OutlinedButton(onClick={split=true;estimated=false}){Text("Record partial payments")}
+            }else{
+                HorizontalDivider()
+                Summary("Paid",money(paid))
+                Summary("Remaining",if(total==null || total<paid)"Check total" else money(total-paid))
+                if(total!=null && total>=paid)LinearProgressIndicator(progress={ (paid.toDouble()/total.toDouble()).toFloat().coerceIn(0f,1f) },modifier=Modifier.fillMaxWidth())
+                payments.forEach { payment ->
+                    Row(verticalAlignment=Alignment.CenterVertically){
+                        Text(payment.date.format(dateFormat)+" · "+money(payment.cents),modifier=Modifier.weight(1f))
+                        TextButton(onClick={payments=payments.filterNot{it.id==payment.id}},modifier=Modifier.semantics{contentDescription="Remove payment "+payment.date+" "+money(payment.cents)}){Text("Remove")}
+                    }
+                }
+                if(payments.size<50){
+                    OutlinedTextField(paymentAmount,{paymentAmount=it},label={Text("Payment amount ($)")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
+                    OutlinedTextField(paymentDate,{paymentDate=it},label={Text("Payment date (YYYY-MM-DD)")},singleLine=true)
+                    OutlinedButton(onClick={
+                        try{
+                            val value=parseCents(paymentAmount,false)
+                            val due=parseCents(amount,false)
+                            require(paid+value<=due)
+                            payments=payments+Payment(UUID.randomUUID().toString(),LocalDate.parse(paymentDate),value)
+                            paymentAmount="";error=""
+                        }catch(_:Exception){error="Enter a valid payment date and amount no greater than the remaining bill."}
+                    }){Text("Add payment")}
+                }
+                Text("Added payments are saved when you tap Save occurrence. Only the remaining amount is projected on the due date.",style=MaterialTheme.typography.bodySmall)
+                if(payments.isEmpty())TextButton(onClick={split=false;settled=false}){Text("Use single payment instead")}
             }
-            Row(verticalAlignment=Alignment.CenterVertically){
-                Checkbox(checked=settled,onCheckedChange={settled=it;if(it)estimated=false},modifier=Modifier.semantics{contentDescription=if(income)"Mark received" else "Mark paid"})
-                Text(if(income)"Received" else "Paid")
-            }
-            if(settled)Text("Enter the actual amount and date. It is counted once in your plan.",style=MaterialTheme.typography.bodySmall)
-            if(adjusted)TextButton(onClick={submit(null)}){Text("Reset this occurrence")}
+            if(existing!=null)TextButton(onClick={if(existing.payments.isEmpty())submit(null) else resetConfirm=true}){Text("Reset this occurrence")}
             if(error.isNotEmpty())Text(error,color=MaterialTheme.colorScheme.error)
         }
     },confirmButton={TextButton(onClick={
-        try{submit(Adjustment(event.entry.id,event.originalDate,LocalDate.parse(date),parseCents(amount,false),estimated,settled))}
-        catch(_:Exception){error="Enter a valid date and positive amount, or reset an existing adjustment."}
+        try{
+            val value=parseCents(amount,false)
+            if(split && paymentAmount.isNotBlank())throw IllegalArgumentException("Unadded payment")
+            submit(Adjustment(event.entry.id,event.originalDate,LocalDate.parse(date),value,if(split)false else estimated,if(split)paid==value else settled,if(split)payments else emptyList()))
+        }catch(_:Exception){error="Check the total, dates and payments. Add or clear any unfinished payment before saving."}
     }){Text("Save occurrence")}},dismissButton={TextButton(onClick=close){Text("Cancel")}})
+    if(resetConfirm)AlertDialog(onDismissRequest={resetConfirm=false},title={Text("Remove recorded payments?")},
+        text={Text("Resetting this occurrence removes its recorded payments and returns it to the recurring schedule.")},
+        confirmButton={TextButton(onClick={resetConfirm=false;submit(null)}){Text("Reset and remove payments")}},
+        dismissButton={TextButton(onClick={resetConfirm=false}){Text("Cancel")}})
 }
 
 @Composable private fun Summary(label:String,value:String) {

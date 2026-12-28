@@ -45,12 +45,14 @@ class VisualPreviewTest {
             Entry("fixture-home","Home payment",first,120000,Direction.EXPENSE,Repeat.MONTHLY,false),
             Entry("fixture-pay","Weekly payday",first.plusDays(2),65000,Direction.INCOME,Repeat.WEEKLY,true),
             Entry("fixture-power","Electricity",first.minusMonths(3).plusDays(3),9800,Direction.EXPENSE,Repeat.MONTHLY,true),
-            Entry("fixture-water","Water",first.plusDays(6),4200,Direction.EXPENSE,Repeat.MONTHLY,true)
+            Entry("fixture-water","Water",first.plusDays(6),4200,Direction.EXPENSE,Repeat.MONTHLY,true),
+            Entry("fixture-split","Split bill",first.plusDays(1),10000,Direction.EXPENSE,Repeat.MONTHLY,false)
         )
         val history=listOf(
             Adjustment("fixture-power",first.minusMonths(3).plusDays(3),first.minusMonths(3).plusDays(4),8400,false,true),
             Adjustment("fixture-power",first.minusMonths(2).plusDays(3),first.minusMonths(2).plusDays(4),11200,false,true),
-            Adjustment("fixture-power",first.minusMonths(1).plusDays(3),first.minusMonths(1).plusDays(3),10200,true,false)
+            Adjustment("fixture-power",first.minusMonths(1).plusDays(3),first.minusMonths(1).plusDays(3),10200,true,false),
+            Adjustment("fixture-split",first.plusDays(1),first.plusDays(1),10000,false,false,listOf(Payment("fixture-part",first.minusDays(1),2500)))
         )
         try {
             assertEquals(WriteStatus.OK,store.write(Plan(first,130000L,entries.take(1))))
@@ -71,6 +73,11 @@ class VisualPreviewTest {
                 compose.onNodeWithText("Reset this occurrence").performClick()
                 compose.waitUntil(8000){try{compose.onNodeWithText("Paid").assertDoesNotExist();true}catch(_:AssertionError){false}}
                 assertEquals(history.size,store.read().value.adjustments.size)
+                compose.onNodeWithText("Split bill").performClick()
+                compose.onNodeWithText("Total bill ($)").assertIsDisplayed()
+                compose.onNodeWithText("$75.00").assertIsDisplayed()
+                capture("partial-payments.png")
+                compose.onNodeWithText("Cancel").performClick()
                 compose.waitForIdle()
                 compose.onNodeWithText("View: List").performClick()
                 compose.onNodeWithText("Calendar").performClick()
@@ -102,7 +109,7 @@ class VisualPreviewTest {
                 compose.waitUntil(8000){try{compose.onNodeWithText("Review restore").fetchSemanticsNode();true}catch(_:AssertionError){false}catch(_:IllegalStateException){false}}
                 capture("restore-preview.png")
                 compose.onNodeWithText("Cancel").performClick()
-                assertEquals(4,store.read().value.entries.size)
+                assertEquals(5,store.read().value.entries.size)
                 compose.onNodeWithText("+ Bill").performClick()
                 compose.onNodeWithText("Add bill").assertIsDisplayed()
                 capture("add-bill.png")

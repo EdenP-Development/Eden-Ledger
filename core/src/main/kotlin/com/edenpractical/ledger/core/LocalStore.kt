@@ -20,9 +20,11 @@ class LocalStore<T>(
     private val codec: ValueCodec<T>,
     private val defaults: () -> T,
     private val validate: (T) -> Boolean,
-    private val maxBytes: Int = 65536
+    private val maxBytes: Int = 65536,
+    private val legacyVersion: Int? = null,
+    private val legacyDecoder: ((String)->T)? = null
 ) {
-    init { require(version > 0 && maxBytes in 16..1048576) }
+    init { require(version > 0 && maxBytes in 16..1048576 && (legacyVersion==null)==(legacyDecoder==null) && (legacyVersion==null || legacyVersion in 1 until version)) }
     @Synchronized fun read(): ReadResult<T> {
         val bytes = try { backend.read(maxBytes) } catch (_: Exception) {
             return ReadResult(ReadStatus.UNAVAILABLE, defaults())
@@ -33,10 +35,10 @@ class LocalStore<T>(
             val parts = text.split('\n', limit = 3)
             if (parts.size != 3 || parts[0] != "eden-local" || parts[1].toIntOrNull() == null)
                 ReadResult(ReadStatus.INVALID, defaults())
-            else if (parts[1] != version.toString())
+            else if (parts[1] != version.toString() && parts[1] != legacyVersion?.toString())
                 ReadResult(ReadStatus.UNSUPPORTED, defaults())
             else {
-                val value = codec.decode(parts[2])
+                val value = if(parts[1]==version.toString())codec.decode(parts[2]) else checkNotNull(legacyDecoder)(parts[2])
                 if (validate(value)) ReadResult(ReadStatus.OK, value) else ReadResult(ReadStatus.INVALID, defaults())
             }
         } catch (_: Exception) { ReadResult(ReadStatus.INVALID, defaults()) }

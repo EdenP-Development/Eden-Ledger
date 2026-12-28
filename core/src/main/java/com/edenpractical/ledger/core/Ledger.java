@@ -27,15 +27,42 @@ public final class Ledger {
             this.id=id;this.name=name.trim();this.date=date;this.cents=cents;this.direction=direction;this.repeat=repeat;this.estimated=estimated;
         }
     }
+    public static final class Payment {
+        public final String id;
+        public final LocalDate date;
+        public final long cents;
+        public Payment(String id,LocalDate date,long cents){
+            if(id==null||id.trim().isEmpty()||id.length()>80||!validDate(date)||cents<=0||cents>MAX_CENTS)
+                throw new IllegalArgumentException("Invalid payment");
+            this.id=id;this.date=date;this.cents=cents;
+        }
+    }
     /** A single occurrence identified by its original recurrence date, even when rescheduled. */
     public static final class Adjustment {
         public final String entryId;
         public final LocalDate originalDate,date;
         public final long cents;
         public final boolean estimated,settled;
+        public final List<Payment> payments;
+        public final long paidCents,remainingCents;
         public Adjustment(String entryId,LocalDate originalDate,LocalDate date,long cents,boolean estimated,boolean settled){
+            this(entryId,originalDate,date,cents,estimated,settled,Collections.emptyList());
+        }
+        public Adjustment(String entryId,LocalDate originalDate,LocalDate date,long cents,boolean estimated,boolean settled,List<Payment> payments){
             if(entryId==null||!validDate(originalDate)||!validDate(date)||cents<=0||cents>MAX_CENTS||settled&&estimated)
                 throw new IllegalArgumentException("Invalid adjustment");
+            if(payments==null||payments.size()>50)throw new IllegalArgumentException("Invalid payment list");
+            long sum=0;
+            Set<String> ids=new HashSet<>();
+            for(Payment payment:payments){
+                if(payment==null||!ids.add(payment.id))throw new IllegalArgumentException("Duplicate payment");
+                sum=Math.addExact(sum,payment.cents);
+            }
+            if(sum>cents||(!payments.isEmpty()&&(estimated||settled!=(sum==cents))))
+                throw new IllegalArgumentException("Invalid payment total or status");
+            this.payments=Collections.unmodifiableList(new ArrayList<>(payments));
+            this.paidCents=payments.isEmpty()&&settled?cents:sum;
+            this.remainingCents=cents-paidCents;
             this.entryId=entryId;this.originalDate=originalDate;this.date=date;
             this.cents=cents;this.estimated=estimated;this.settled=settled;
         }
@@ -60,6 +87,7 @@ public final class Ledger {
             Set<String> keys=new HashSet<>();
             for(Adjustment a:adjustments){
                 if(a==null||!keys.add(a.key())||!byId.containsKey(a.entryId)||
+                   (!a.payments.isEmpty()&&byId.get(a.entryId).direction!=Direction.EXPENSE)||
                    events(Collections.singletonList(byId.get(a.entryId)),a.originalDate,a.originalDate).isEmpty())
                     throw new IllegalArgumentException("Invalid or duplicate occurrence");
             }
@@ -75,10 +103,16 @@ public final class Ledger {
         public final long cents;
         public final boolean estimated,settled;
         public Event(Entry entry,LocalDate date){this(entry,date,date,entry.cents,entry.estimated,false);}
+        public final String paymentId;
+        public final boolean splitRemainder;
         private Event(Entry entry,LocalDate originalDate,LocalDate date,long cents,boolean estimated,boolean settled){
-            this.entry=entry;this.originalDate=originalDate;this.date=date;this.cents=cents;this.estimated=estimated;this.settled=settled;
+            this(entry,originalDate,date,cents,estimated,settled,null,false);
         }
-        public String key(){return entry.id+":"+originalDate;}
+        private Event(Entry entry,LocalDate originalDate,LocalDate date,long cents,boolean estimated,boolean settled,String paymentId,boolean splitRemainder){
+            this.entry=entry;this.originalDate=originalDate;this.date=date;this.cents=cents;this.estimated=estimated;this.settled=settled;this.paymentId=paymentId;this.splitRemainder=splitRemainder;
+        }
+        public String occurrenceKey(){return entry.id+":"+originalDate;}
+        public String key(){return paymentId==null?"occ:"+occurrenceKey():"pay:"+entry.id.length()+":"+occurrenceKey()+":"+paymentId;}
         public long delta(){return entry.direction==Direction.INCOME?cents:-cents;}
     }
     public static final class Line {
@@ -145,11 +179,15 @@ public final class Ledger {
         Map<YearMonth,Long> totals=new HashMap<>();
         Map<YearMonth,Integer> counts=new HashMap<>();
         for(Adjustment a:plan.adjustments){
-            if(!a.entryId.equals(entryId)||!a.settled)continue;
-            YearMonth m=YearMonth.from(a.date);
-            if(m.isBefore(first)||m.isAfter(end))continue;
-            totals.merge(m,a.cents,Math::addExact);
-            counts.merge(m,1,Integer::sum);
+            if(!a.entryId.equals(entryId))continue;
+            List<Payment> paid=a.payments.isEmpty()&&a.settled?
+                Collections.singletonList(new Payment("legacy",a.date,a.cents)):a.payments;
+            for(Payment payment:paid){
+                YearMonth m=YearMonth.from(payment.date);
+                if(m.isBefore(first)||m.isAfter(end))continue;
+                totals.merge(m,payment.cents,Math::addExact);
+                counts.merge(m,1,Integer::sum);
+            }
         }
         List<PaymentMonth> result=new ArrayList<>();
         for(YearMonth m=first;!m.isAfter(end);m=m.plusMonths(1))
@@ -161,16 +199,24 @@ public final class Ledger {
         List<Event> result=events(plan.entries,from,through);
         Map<String,Adjustment> overrides=new HashMap<>();
         for(Adjustment a:plan.adjustments)overrides.put(a.key(),a);
-        result.removeIf(e->overrides.containsKey(e.key()));
+        result.removeIf(e->overrides.containsKey(e.occurrenceKey()));
         Map<String,Entry> entries=new HashMap<>();
         for(Entry e:plan.entries)entries.put(e.id,e);
         for(Adjustment a:plan.adjustments){
-            if(!a.date.isBefore(from)&&!a.date.isAfter(through))
-                result.add(new Event(entries.get(a.entryId),a.originalDate,a.date,a.cents,a.estimated,a.settled));
+            if(a.payments.isEmpty()){
+                if(!a.date.isBefore(from)&&!a.date.isAfter(through))
+                    result.add(new Event(entries.get(a.entryId),a.originalDate,a.date,a.cents,a.estimated,a.settled));
+            }else{
+                for(Payment payment:a.payments)
+                    if(!payment.date.isBefore(from)&&!payment.date.isAfter(through))
+                        result.add(new Event(entries.get(a.entryId),a.originalDate,payment.date,payment.cents,false,true,payment.id,false));
+                if(a.remainingCents>0&&!a.date.isBefore(from)&&!a.date.isAfter(through))
+                    result.add(new Event(entries.get(a.entryId),a.originalDate,a.date,a.remainingCents,false,false,null,true));
+            }
         }
         result.sort(Comparator.comparing((Event e)->e.date)
             .thenComparingInt(e->e.entry.direction==Direction.EXPENSE?0:1)
-            .thenComparing(e->e.entry.id).thenComparing(e->e.originalDate));
+            .thenComparing(e->e.entry.id).thenComparing(e->e.originalDate).thenComparing(Event::key));
         return result;
     }
     /** Month-clipped funding windows; a new income date starts the next window.

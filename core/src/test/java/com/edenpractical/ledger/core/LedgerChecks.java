@@ -96,6 +96,25 @@ public final class LedgerChecks {
         bad(()->paymentHistory(changed,"pay",YearMonth.of(2026,2),6));
         bad(()->paymentHistory(changed,"unknown",YearMonth.of(2026,2),6));
         bad(()->paymentHistory(changed,"utility",YearMonth.of(2026,2),13));
+        Entry splitBill=e("split","2026-02-10",10000,Direction.EXPENSE,Repeat.MONTHLY);
+        Payment part1=new Payment("first",d("2026-01-31"),2500);
+        Payment part2=new Payment("second",d("2026-02-05"),1500);
+        Adjustment partial=new Adjustment("split",d("2026-02-10"),d("2026-02-10"),10000,false,false,List.of(part1,part2));
+        Plan split=new Plan(d("2026-01-01"),20000L,List.of(splitBill),List.of(partial));
+        eq(partial.paidCents,4000L);eq(partial.remainingCents,6000L);
+        eq(forecast(split,YearMonth.of(2026,1)).expenses,2500L);
+        eq(forecast(split,YearMonth.of(2026,2)).expenses,7500L);
+        eq(forecast(split,YearMonth.of(2026,2)).closing,10000L);
+        eq(paymentHistory(split,"split",YearMonth.of(2026,2),2).get(0).cents,2500L);
+        eq(paymentHistory(split,"split",YearMonth.of(2026,2),2).get(1).cents,1500L);
+        eq(forecast(split,YearMonth.of(2026,3)).expenses,10000L);
+        Payment last=new Payment("last",d("2026-03-01"),6000);
+        Adjustment completed=new Adjustment("split",d("2026-02-10"),d("2026-02-10"),10000,false,true,List.of(part1,part2,last));
+        Plan fully=new Plan(split.openingDate,split.openingCents,split.entries,List.of(completed));
+        eq(forecast(fully,YearMonth.of(2026,2)).expenses,1500L);
+        eq(forecast(fully,YearMonth.of(2026,3)).expenses,16000L);
+        bad(()->new Adjustment("split",d("2026-02-10"),d("2026-02-10"),10000,false,false,List.of(part1,part1)));
+        bad(()->new Adjustment("split",d("2026-02-10"),d("2026-02-10"),1000,false,false,List.of(part1)));
         System.out.println("Ledger checks passed");
     }
     public static void main(String[] args){run();}

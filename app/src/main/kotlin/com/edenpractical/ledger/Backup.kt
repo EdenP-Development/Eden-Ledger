@@ -14,10 +14,10 @@ private const val PREVIOUS_PLAN = "ledger.before-restore.record"
 internal object BackupCodec {
     fun encode(plan: Plan): String {
         val payload=PlanCodec.encode(plan)
-        require(("eden-local\n1\n"+payload).toByteArray(Charsets.UTF_8).size<=MAX_PLAN_RECORD_BYTES)
+        require(("eden-local\n2\n"+payload).toByteArray(Charsets.UTF_8).size<=MAX_PLAN_RECORD_BYTES)
         return JSONObject().apply{
             put("format","eden-ledger-backup")
-            put("version",1)
+            put("version",2)
             put("currency","USD")
             put("plan",JSONObject(payload))
         }.toString()
@@ -26,11 +26,11 @@ internal object BackupCodec {
     fun decode(text: String): Plan {
         require(text.toByteArray(Charsets.UTF_8).size<=MAX_BACKUP_BYTES)
         val root=JSONObject(text)
-        require(root.opt("format")=="eden-ledger-backup" && root.opt("version")==1 && root.opt("currency")=="USD")
+        require(root.opt("format")=="eden-ledger-backup" && (root.opt("version")==1 || root.opt("version")==2) && root.opt("currency")=="USD")
         val payload=root.getJSONObject("plan")
         // Full backups must include occurrence history, even if empty.
         require(payload.has("adjustments"))
-        val plan=PlanCodec.decode(payload.toString())
+        val plan=if(root.opt("version")==1)PlanCodec.decodeLegacy(payload.toString()) else PlanCodec.decode(payload.toString())
         encode(plan) // reject a plan that cannot fit into the on-device record
         return plan
     }

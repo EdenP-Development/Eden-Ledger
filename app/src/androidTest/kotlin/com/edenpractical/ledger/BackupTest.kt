@@ -31,13 +31,32 @@ class BackupTest {
         assertTrue(decoded.adjustments.single().settled)
         assertNull(BackupCodec.decode(BackupCodec.encode(other)).openingCents)
         reject{BackupCodec.decode(text.take(text.length/2))}
-        reject{BackupCodec.decode(JSONObject(text).put("version",2).toString())}
+        reject{BackupCodec.decode(JSONObject(text).put("version",3).toString())}
         reject{BackupCodec.decode(JSONObject(text).put("format","eden-ledger-import").toString())}
         reject{BackupCodec.decode(JSONObject(text).apply{getJSONObject("plan").remove("adjustments")}.toString())}
         reject{BackupCodec.decode(JSONObject(text).apply{getJSONObject("plan").getJSONArray("adjustments").getJSONObject(0).put("entryId","orphan")}.toString())}
         reject{BackupCodec.read(ByteArrayInputStream(ByteArray(MAX_BACKUP_BYTES+1)))}
     }
 
+    @Test fun partialPaymentsAndLegacyBackups(){
+        val legacy=JSONObject(BackupCodec.encode(initial)).apply{
+            put("version",1)
+            getJSONObject("plan").getJSONArray("adjustments").getJSONObject(0).remove("payments")
+        }
+        val old=BackupCodec.decode(legacy.toString())
+        assertTrue(old.adjustments.single().settled)
+        assertEquals(12000L,old.adjustments.single().paidCents)
+        val part=Adjustment(sample.id,day,day,10000L,false,false,listOf(
+            Payment("first",day.minusDays(2),2500L),Payment("second",day.plusDays(1),1500L)
+        ))
+        val plan=Plan(day,20000L,listOf(sample),listOf(part))
+        val text=BackupCodec.encode(plan)
+        val round=BackupCodec.decode(text)
+        assertEquals(PlanCodec.encode(plan),PlanCodec.encode(round))
+        assertEquals(6000L,round.adjustments.single().remainingCents)
+        reject{BackupCodec.decode(JSONObject(text).put("version",1).toString())}
+        reject{BackupCodec.decode(JSONObject(text).apply{getJSONObject("plan").getJSONArray("adjustments").getJSONObject(0).remove("payments")}.toString())}
+    }
     @Test fun restoreAndUndoPreserveRecords(){
         val dir=File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir,UUID.randomUUID().toString())
         assertTrue(dir.mkdirs())
