@@ -18,6 +18,13 @@ internal object PlanCodec : ValueCodec<Plan> {
                 put("estimated", e.estimated)
             }) }
         })
+        put("adjustments", JSONArray().apply {
+            value.adjustments.forEach { a -> put(JSONObject().apply {
+                put("entryId", a.entryId); put("originalDate", a.originalDate.toString())
+                put("date", a.date.toString()); put("cents", a.cents)
+                put("estimated", a.estimated); put("settled", a.settled)
+            }) }
+        })
     }.toString()
     private fun whole(o: JSONObject, key: String): Long {
         val v = o.get(key)
@@ -36,7 +43,17 @@ internal object PlanCodec : ValueCodec<Plan> {
                 whole(e,"cents"), Direction.valueOf(e.getString("direction")),
                 Repeat.valueOf(e.getString("repeat")), e.getBoolean("estimated"))
         }
-        return Plan(LocalDate.parse(o.getString("openingDate")), opening, entries)
+        // Older v1 records did not include adjustments. Future malformed values fail closed.
+        val adjustments = if(!o.has("adjustments")) emptyList() else {
+            val array = o.getJSONArray("adjustments")
+            require(array.length() <= 2000)
+            (0 until array.length()).map { i ->
+                val a = array.getJSONObject(i)
+                Adjustment(a.getString("entryId"),LocalDate.parse(a.getString("originalDate")),
+                    LocalDate.parse(a.getString("date")),whole(a,"cents"),a.getBoolean("estimated"),a.getBoolean("settled"))
+            }
+        }
+        return Plan(LocalDate.parse(o.getString("openingDate")), opening, entries, adjustments)
     }
 }
 

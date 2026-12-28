@@ -106,7 +106,7 @@ class MainActivity : ComponentActivity() {
                         importReview?.let { review ->
                             ImportReviewDialog(review,{importReview=null}){ entries ->
                                 importReview=null
-                                save(Plan(data.openingDate,data.openingCents,data.entries+entries))
+                                save(Plan(data.openingDate,data.openingCents,data.entries+entries,data.adjustments))
                             }
                         }
                         if(importError) AlertDialog(onDismissRequest={importError=false},
@@ -145,6 +145,7 @@ private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Mo
     var month by remember { mutableStateOf(YearMonth.now()) }
     var add by remember { mutableStateOf<Direction?>(null) }
     var edit by remember { mutableStateOf<Entry?>(null) }
+    var occurrence by remember { mutableStateOf<Event?>(null) }
     var opening by remember { mutableStateOf(false) }
     var delete by remember { mutableStateOf<Entry?>(null) }
     var schedules by remember { mutableStateOf(false) }
@@ -211,11 +212,11 @@ private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Mo
                             if(forecast.closing==null) Text("Set an opening balance to start forecasting.",style=MaterialTheme.typography.bodySmall)
                             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)){
                                 Column(Modifier.weight(1f)){
-                                    Text("Expected income",style=MaterialTheme.typography.labelMedium)
+                                    Text("Income total",style=MaterialTheme.typography.labelMedium)
                                     Text(money(forecast.income),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
                                 }
                                 Column(Modifier.weight(1f)){
-                                    Text("Planned expenses",style=MaterialTheme.typography.labelMedium)
+                                    Text("Expense total",style=MaterialTheme.typography.labelMedium)
                                     Text(money(forecast.expenses),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
                                 }
                             }
@@ -258,7 +259,7 @@ private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Mo
                             Summary("Lowest projected",money(forecast.lowest))
                             if(month==YearMonth.from(plan.openingDate)&&plan.openingDate.dayOfMonth!=1)
                                 Text("Balance forecast begins "+plan.openingDate.format(dateFormat)+". Earlier entries count in monthly totals only.",style=MaterialTheme.typography.bodySmall)
-                            Text("Bills are counted before income on the same day. Forecasts are not confirmed bank balances.",style=MaterialTheme.typography.bodySmall)
+                            Text("Totals combine planned and actual occurrences once. Bills count before income on the same day. Forecasts are not confirmed bank balances.",style=MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
@@ -278,11 +279,11 @@ private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Mo
                                 color=if((lines.last().balance?:0L)<0)colors.error else colors.onSurfaceVariant)
                         }
                     }
-                    items(lines,key={it.event.entry.id+":"+it.event.date}) { line ->
+                    items(lines,key={it.event.key()}) { line ->
                         val e=line.event.entry
                         val income=e.direction==Direction.INCOME
                         val color=if(income) colors.primary else colors.onSurface
-                        Surface(modifier=Modifier.fillMaxWidth().clickable(enabled=!busy){edit=e},shape=RoundedCornerShape(14.dp),
+                        Surface(modifier=Modifier.fillMaxWidth().clickable(enabled=!busy){occurrence=line.event},shape=RoundedCornerShape(14.dp),
                             color=colors.surfaceVariant.copy(alpha=0.55f)){
                             Row(Modifier.padding(12.dp),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically){
                                 Surface(shape=RoundedCornerShape(10.dp),color=if(income)colors.primaryContainer else colors.secondaryContainer){
@@ -292,10 +293,10 @@ private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Mo
                                 }
                                 Column(Modifier.weight(1f)){
                                     Text(e.name,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Medium)
-                                    Text(e.repeat.label()+(if(e.estimated)" · Estimate" else " · Planned"),style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+                                    Text(e.repeat.label()+" · "+occurrenceStatus(line.event),style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
                                 }
                                 Column(horizontalAlignment=Alignment.End){
-                                    Text((if(income)"+" else "−")+money(e.cents),style=MaterialTheme.typography.titleMedium,color=color,fontWeight=FontWeight.SemiBold)
+                                    Text((if(income)"+" else "−")+money(line.event.cents),style=MaterialTheme.typography.titleMedium,color=color,fontWeight=FontWeight.SemiBold)
                                     if(line.balance!=null)Text("After "+money(line.balance),style=MaterialTheme.typography.labelSmall,
                                         color=if((line.balance?:0L)<0)colors.error else colors.onSurfaceVariant)
                                 }
@@ -341,14 +342,15 @@ private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Mo
                         if(viewMode!="Calendar")item(key="compact-day:"+day){
                             Text(day.format(dayFormat),style=MaterialTheme.typography.labelLarge,fontWeight=FontWeight.SemiBold)
                         }
-                        items(lines,key={"compact:"+it.event.entry.id+":"+it.event.date}){line ->
+                        items(lines,key={"compact:"+it.event.key()}){line ->
                             val e=line.event.entry
                             val income=e.direction==Direction.INCOME
-                            Row(Modifier.fillMaxWidth().clickable(enabled=!busy){edit=e}.heightIn(min=48.dp).padding(horizontal=4.dp,vertical=8.dp),
+                            Row(Modifier.fillMaxWidth().clickable(enabled=!busy){occurrence=line.event}.heightIn(min=48.dp).padding(horizontal=4.dp,vertical=8.dp),
                                 verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                                 Text(e.name,style=MaterialTheme.typography.bodyLarge,modifier=Modifier.weight(1f))
-                                if(e.estimated)Text("~",style=MaterialTheme.typography.bodyMedium,color=colors.onSurfaceVariant)
-                                Text((if(income)"+" else "−")+money(e.cents),style=MaterialTheme.typography.bodyLarge,
+                                if(line.event.settled)Text(if(income)"Received" else "Paid",style=MaterialTheme.typography.labelSmall,color=colors.primary)
+                                else if(line.event.estimated)Text("~",style=MaterialTheme.typography.bodyMedium,color=colors.onSurfaceVariant)
+                                Text((if(income)"+" else "−")+money(line.event.cents),style=MaterialTheme.typography.bodyLarge,
                                     fontWeight=FontWeight.SemiBold,color=if(income)colors.primary else colors.onSurface)
                             }
                             HorizontalDivider(color=colors.outlineVariant)
@@ -358,7 +360,7 @@ private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Mo
             } else {
                 item {
                     Text("Manage schedules",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold)
-                    Text("Edit recurring bills or income in one place.",style=MaterialTheme.typography.bodyMedium,color=colors.onSurfaceVariant)
+                    Text("Edit recurring bills or income in one place. Tap a timeline item to edit just that occurrence.",style=MaterialTheme.typography.bodyMedium,color=colors.onSurfaceVariant)
                     OutlinedButton(onClick=openImport,enabled=!busy){Text("Import plan")}
                 }
                 if(plan.entries.isEmpty()) item {Text("No schedules yet. Add one below.")}
@@ -389,19 +391,64 @@ private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Mo
     val kind=add
     val old=edit
     if(kind!=null||old!=null) EntryDialog(old,kind ?: old!!.direction,if(month==YearMonth.now())LocalDate.now() else month.atDay(1),{add=null;edit=null}){e->
-        save(Plan(plan.openingDate,plan.openingCents,plan.entries.filterNot{it.id==e.id}+e))
+        require(old==null || plan.adjustments.none{it.entryId==old.id} || (old.date==e.date && old.repeat==e.repeat)) { "Reset individual adjustments before changing the schedule date or recurrence." }
+        save(Plan(plan.openingDate,plan.openingCents,plan.entries.filterNot{it.id==e.id}+e,plan.adjustments))
         add=null;edit=null
     }
+    occurrence?.let { event ->
+        OccurrenceDialog(event,plan.adjustments.any{it.key()==event.key()},{occurrence=null}){ adjustment ->
+            val updated=plan.adjustments.filterNot{it.key()==event.key()}+listOfNotNull(adjustment)
+            save(Plan(plan.openingDate,plan.openingCents,plan.entries,updated))
+            occurrence=null
+        }
+    }
     if(opening) OpeningDialog(plan,{opening=false}){d,c->
-        save(Plan(d,c,plan.entries));opening=false
+        save(Plan(d,c,plan.entries,plan.adjustments));opening=false
     }
     delete?.let { target ->
         AlertDialog(onDismissRequest={delete=null},title={Text("Delete scheduled entry?")},
-            text={Text("This removes the entire schedule and its projected occurrences. No payment history has been implemented yet.")},
-            confirmButton={TextButton(onClick={save(Plan(plan.openingDate,plan.openingCents,plan.entries.filterNot{it.id==target.id}));delete=null}){Text("Delete")}},
+            text={Text("This removes the entire schedule, including its adjustments and paid/received records.")},
+            confirmButton={TextButton(onClick={save(Plan(plan.openingDate,plan.openingCents,plan.entries.filterNot{it.id==target.id},plan.adjustments.filterNot{it.entryId==target.id}));delete=null}){Text("Delete")}},
             dismissButton={TextButton(onClick={delete=null}){Text("Cancel")}})
     }
 }
+private fun occurrenceStatus(event:Event)=when {
+    event.settled -> if(event.entry.direction==Direction.INCOME)"Received" else "Paid"
+    event.estimated -> "Estimate"
+    else -> "Confirmed amount"
+}
+
+@Composable private fun OccurrenceDialog(event:Event,adjusted:Boolean,close:()->Unit,submit:(Adjustment?)->Unit){
+    val income=event.entry.direction==Direction.INCOME
+    var amount by remember(event){mutableStateOf(amountText(event.cents))}
+    var date by remember(event){mutableStateOf(event.date.toString())}
+    var estimated by remember(event){mutableStateOf(event.estimated)}
+    var settled by remember(event){mutableStateOf(event.settled)}
+    var error by remember(event){mutableStateOf("")}
+    AlertDialog(onDismissRequest=close,title={Text(event.entry.name)},text={
+        Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Text("This occurrence only · Originally "+event.originalDate.format(dateFormat),style=MaterialTheme.typography.bodySmall)
+            if(event.entry.repeat!=Repeat.ONCE)Text("Other recurring dates and amounts stay unchanged.",style=MaterialTheme.typography.bodySmall)
+            OutlinedTextField(amount,{amount=it},label={Text("Amount ($)")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
+            OutlinedTextField(date,{date=it},label={Text("Date (YYYY-MM-DD)")},singleLine=true)
+            Row(verticalAlignment=Alignment.CenterVertically){
+                Checkbox(checked=estimated,onCheckedChange={estimated=it;if(it)settled=false},enabled=!settled)
+                Text("Estimated amount")
+            }
+            Row(verticalAlignment=Alignment.CenterVertically){
+                Checkbox(checked=settled,onCheckedChange={settled=it;if(it)estimated=false},modifier=Modifier.semantics{contentDescription=if(income)"Mark received" else "Mark paid"})
+                Text(if(income)"Received" else "Paid")
+            }
+            if(settled)Text("Enter the actual amount and date. It is counted once in your plan.",style=MaterialTheme.typography.bodySmall)
+            if(adjusted)TextButton(onClick={submit(null)}){Text("Reset this occurrence")}
+            if(error.isNotEmpty())Text(error,color=MaterialTheme.colorScheme.error)
+        }
+    },confirmButton={TextButton(onClick={
+        try{submit(Adjustment(event.entry.id,event.originalDate,LocalDate.parse(date),parseCents(amount,false),estimated,settled))}
+        catch(_:Exception){error="Enter a valid date and positive amount, or reset an existing adjustment."}
+    }){Text("Save occurrence")}},dismissButton={TextButton(onClick=close){Text("Cancel")}})
+}
+
 @Composable private fun Summary(label:String,value:String) {
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(label,Modifier.weight(1f));Text(value)}
 }
@@ -432,7 +479,7 @@ private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Mo
         },
         confirmButton={TextButton(onClick={
             try{submit(Entry(old?.id ?: UUID.randomUUID().toString(),name,LocalDate.parse(date),parseCents(amount,false),direction,repeat,estimated))}
-            catch(_:Exception){error="Enter a valid name, date and positive amount (max $10,000,000)."}
+            catch(ex:Exception){error=if(ex.message?.startsWith("Reset individual")==true) ex.message.orEmpty() else "Enter a valid name, date and positive amount (max $10,000,000)."}
         }){Text("Save")}},
         dismissButton={TextButton(onClick=close){Text("Cancel")}})
 }

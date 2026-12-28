@@ -27,15 +27,43 @@ public final class Ledger {
             this.id=id;this.name=name.trim();this.date=date;this.cents=cents;this.direction=direction;this.repeat=repeat;this.estimated=estimated;
         }
     }
+    /** A single occurrence identified by its original recurrence date, even when rescheduled. */
+    public static final class Adjustment {
+        public final String entryId;
+        public final LocalDate originalDate,date;
+        public final long cents;
+        public final boolean estimated,settled;
+        public Adjustment(String entryId,LocalDate originalDate,LocalDate date,long cents,boolean estimated,boolean settled){
+            if(entryId==null||!validDate(originalDate)||!validDate(date)||cents<=0||cents>MAX_CENTS||settled&&estimated)
+                throw new IllegalArgumentException("Invalid adjustment");
+            this.entryId=entryId;this.originalDate=originalDate;this.date=date;
+            this.cents=cents;this.estimated=estimated;this.settled=settled;
+        }
+        public String key(){return entryId+":"+originalDate;}
+    }
     public static final class Plan {
         public final LocalDate openingDate;
         public final Long openingCents; // null: not yet specified
         public final List<Entry> entries;
+        public final List<Adjustment> adjustments;
         public Plan(LocalDate openingDate,Long openingCents,List<Entry> entries) {
+            this(openingDate,openingCents,entries,Collections.emptyList());
+        }
+        public Plan(LocalDate openingDate,Long openingCents,List<Entry> entries,List<Adjustment> adjustments) {
             if(!validDate(openingDate)||openingCents!=null&&(openingCents < -MAX_CENTS||openingCents > MAX_CENTS)||
                entries==null||entries.size()>500) throw new IllegalArgumentException("Invalid plan");
             Set<String> ids=new HashSet<>();
             for(Entry e: entries) if(e==null||!ids.add(e.id)) throw new IllegalArgumentException("Duplicate entry");
+            if(adjustments==null||adjustments.size()>2000)throw new IllegalArgumentException("Too many adjustments");
+            Map<String,Entry> byId=new HashMap<>();
+            for(Entry e:entries)byId.put(e.id,e);
+            Set<String> keys=new HashSet<>();
+            for(Adjustment a:adjustments){
+                if(a==null||!keys.add(a.key())||!byId.containsKey(a.entryId)||
+                   events(Collections.singletonList(byId.get(a.entryId)),a.originalDate,a.originalDate).isEmpty())
+                    throw new IllegalArgumentException("Invalid or duplicate occurrence");
+            }
+            this.adjustments=Collections.unmodifiableList(new ArrayList<>(adjustments));
             this.openingDate=openingDate;this.openingCents=openingCents;
             this.entries=Collections.unmodifiableList(new ArrayList<>(entries));
         }
@@ -43,8 +71,15 @@ public final class Ledger {
     public static final class Event {
         public final Entry entry;
         public final LocalDate date;
-        public Event(Entry entry,LocalDate date){this.entry=entry;this.date=date;}
-        public long delta(){return entry.direction==Direction.INCOME?entry.cents:-entry.cents;}
+        public final LocalDate originalDate;
+        public final long cents;
+        public final boolean estimated,settled;
+        public Event(Entry entry,LocalDate date){this(entry,date,date,entry.cents,entry.estimated,false);}
+        private Event(Entry entry,LocalDate originalDate,LocalDate date,long cents,boolean estimated,boolean settled){
+            this.entry=entry;this.originalDate=originalDate;this.date=date;this.cents=cents;this.estimated=estimated;this.settled=settled;
+        }
+        public String key(){return entry.id+":"+originalDate;}
+        public long delta(){return entry.direction==Direction.INCOME?cents:-cents;}
     }
     public static final class Line {
         public final Event event; public final Long balance;
@@ -92,6 +127,23 @@ public final class Ledger {
           .thenComparing(e->e.entry.id));
         return result;
     }
+    /** Resolve every override exactly once, including moves into or out of the requested range. */
+    public static List<Event> events(Plan plan,LocalDate from,LocalDate through){
+        List<Event> result=events(plan.entries,from,through);
+        Map<String,Adjustment> overrides=new HashMap<>();
+        for(Adjustment a:plan.adjustments)overrides.put(a.key(),a);
+        result.removeIf(e->overrides.containsKey(e.key()));
+        Map<String,Entry> entries=new HashMap<>();
+        for(Entry e:plan.entries)entries.put(e.id,e);
+        for(Adjustment a:plan.adjustments){
+            if(!a.date.isBefore(from)&&!a.date.isAfter(through))
+                result.add(new Event(entries.get(a.entryId),a.originalDate,a.date,a.cents,a.estimated,a.settled));
+        }
+        result.sort(Comparator.comparing((Event e)->e.date)
+            .thenComparingInt(e->e.entry.direction==Direction.EXPENSE?0:1)
+            .thenComparing(e->e.entry.id).thenComparing(e->e.originalDate));
+        return result;
+    }
     /** Month-clipped funding windows; a new income date starts the next window.
      * Same-day expenses belong to the preceding window, consistent with forecast ordering.
      * These are planned funding windows, not actual employer payroll periods. */
@@ -131,8 +183,8 @@ public final class Ledger {
                 income=0;expenses=0;
                 hasPayday=true;
             }
-            if(deposit)income=Math.addExact(income,event.entry.cents);
-            else expenses=Math.addExact(expenses,event.entry.cents);
+            if(deposit)income=Math.addExact(income,event.cents);
+            else expenses=Math.addExact(expenses,event.cents);
             hasLines=true;
             closing=line.balance;
         }
@@ -151,7 +203,7 @@ public final class Ledger {
             while(cursor.isBefore(first)){
                 LocalDate end=YearMonth.from(cursor).atEndOfMonth();
                 if(!end.isBefore(first))end=first.minusDays(1);
-                for(Event e:events(plan.entries,cursor,end))opening=Math.addExact(opening,e.delta());
+                for(Event e:events(plan,cursor,end))opening=Math.addExact(opening,e.delta());
                 cursor=end.plusDays(1);
             }
         }
@@ -164,9 +216,9 @@ public final class Ledger {
             lowest=plan.openingCents;
             if(lowest<0)shortfall=plan.openingDate;
         }
-        for(Event event:events(plan.entries,first,last)){
-            if(event.entry.direction==Direction.INCOME)income=Math.addExact(income,event.entry.cents);
-            else expenses=Math.addExact(expenses,event.entry.cents);
+        for(Event event:events(plan,first,last)){
+            if(event.entry.direction==Direction.INCOME)income=Math.addExact(income,event.cents);
+            else expenses=Math.addExact(expenses,event.cents);
             // Opening balance is valid immediately before openingDate events, not earlier.
             if(!started&&!event.date.isBefore(plan.openingDate)){balance=plan.openingCents;started=true;}
             if(balance!=null){

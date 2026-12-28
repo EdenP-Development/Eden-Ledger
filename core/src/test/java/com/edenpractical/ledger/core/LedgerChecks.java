@@ -60,6 +60,29 @@ public final class LedgerChecks {
         List<PayPeriod> anchored=payPeriods(midAnchor,YearMonth.of(2026,1));
         eq(anchored.get(0).closing,-50L);eq(anchored.get(1).opening,-50L);
         eq(anchored.get(1).closing,150L);
+        // One-time overrides never multiply or mutate a recurring template.
+        Entry utility=e("utility","2026-01-31",10000,Direction.EXPENSE,Repeat.MONTHLY);
+        Adjustment moved=new Adjustment("utility",d("2026-01-31"),d("2026-02-02"),13500,false,true);
+        Adjustment paycheck=new Adjustment("pay",d("2026-01-01"),d("2026-01-02"),1100,false,true);
+        Plan changed=new Plan(d("2026-01-01"),50000L,List.of(utility,weekly),List.of(moved,paycheck));
+        Forecast cj=forecast(changed,YearMonth.of(2026,1)),cf=forecast(changed,YearMonth.of(2026,2));
+        eq(cj.expenses,0L);eq(cj.income,5100L);eq(cj.closing,55100L);
+        eq(cf.opening,55100L);eq(cf.expenses,23500L);eq(cf.closing,35600L);
+        eq(cf.lines.stream().filter(x->x.event.entry.id.equals("utility")).map(x->x.event.cents).toList(),List.of(13500L,10000L));
+        eq(cf.lines.stream().filter(x->x.event.settled).count(),1L);
+        eq(payPeriods(cf,YearMonth.of(2026,2)).stream().mapToLong(x->x.expenses).sum(),23500L);
+        eq(forecast(changed,YearMonth.of(2026,3)).expenses,10000L);
+        eq(events(changed,d("2026-01-01"),d("2026-01-01")).size(),0);
+        eq(events(changed,d("2026-01-02"),d("2026-01-02")).get(0).originalDate,d("2026-01-01"));
+        Adjustment collide=new Adjustment("utility",d("2026-01-31"),d("2026-02-28"),13500,false,false);
+        Plan sameDay=new Plan(d("2026-01-01"),0L,List.of(utility),List.of(collide));
+        List<Event> paired=events(sameDay,d("2026-02-28"),d("2026-02-28"));
+        eq(paired.size(),2);eq(paired.get(0).key().equals(paired.get(1).key()),false);
+        bad(()->new Plan(d("2026-01-01"),0L,List.of(utility),List.of(moved,moved)));
+        bad(()->new Plan(d("2026-01-01"),0L,List.of(),List.of(moved)));
+        bad(()->new Plan(d("2026-01-01"),0L,List.of(utility),List.of(new Adjustment("utility",d("2026-01-30"),d("2026-02-02"),100,false,false))));
+        bad(()->new Adjustment("utility",d("2026-01-31"),d("2026-02-02"),100,true,true));
+        eq(forecast(new Plan(changed.openingDate,changed.openingCents,changed.entries),YearMonth.of(2026,1)).expenses,10000L);
         System.out.println("Ledger checks passed");
     }
     public static void main(String[] args){run();}

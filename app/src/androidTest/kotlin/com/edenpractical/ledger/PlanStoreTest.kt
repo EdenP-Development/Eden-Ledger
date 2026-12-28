@@ -12,6 +12,27 @@ import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class PlanStoreTest {
+    @Test fun adjustmentRoundTripAndLegacyRead(){
+        val dir=File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir,UUID.randomUUID().toString())
+        assertTrue(dir.mkdirs())
+        try{
+            val day=LocalDate.parse("2027-01-31")
+            val entry=Entry("utility","Sample bill",day,10000L,Direction.EXPENSE,Repeat.MONTHLY,true)
+            val old=Plan(day,12345L,listOf(entry))
+            val legacy=org.json.JSONObject(PlanCodec.encode(old)).apply{remove("adjustments")}.toString()
+            File(dir,"ledger.record").writeText("eden-local\n1\n"+legacy)
+            assertEquals(ReadStatus.OK,planStore(dir).read().status)
+            assertTrue(planStore(dir).read().value.adjustments.isEmpty())
+            val updated=Plan(day,12345L,listOf(entry),listOf(Adjustment(entry.id,day,day.plusDays(1),11000L,false,true)))
+            assertEquals(WriteStatus.OK,planStore(dir).write(updated))
+            val result=planStore(dir).read()
+            assertEquals(ReadStatus.OK,result.status)
+            assertEquals(11000L,result.value.adjustments.single().cents)
+            assertTrue(result.value.adjustments.single().settled)
+            assertEquals(day.plusDays(1),result.value.adjustments.single().date)
+            assertEquals(10000L,result.value.entries.single().cents)
+        }finally{dir.deleteRecursively()}
+    }
     @Test fun persistsAndBlocksInvalidRecord(){
         val dir=File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir,UUID.randomUUID().toString())
         assertTrue(dir.mkdirs())

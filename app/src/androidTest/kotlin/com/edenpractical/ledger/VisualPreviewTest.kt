@@ -7,6 +7,7 @@ import android.provider.MediaStore
 import androidx.test.filters.SdkSuppress
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
@@ -51,6 +52,18 @@ class VisualPreviewTest {
                 compose.onNodeWithText("View: List").assertIsDisplayed()
                 compose.onNodeWithText("Home payment").assertIsDisplayed()
                 capture("compact-list.png")
+                compose.onNodeWithText("Home payment").performClick()
+                compose.onNodeWithText("Save occurrence").assertIsDisplayed()
+                capture("edit-occurrence.png")
+                compose.onNodeWithContentDescription("Mark paid").performClick()
+                compose.onNodeWithText("Save occurrence").performClick()
+                compose.waitUntil(8000){try{compose.onNodeWithText("Paid").fetchSemanticsNode();true}catch(_:AssertionError){false}catch(_:IllegalStateException){false}}
+                assertTrue(store.read().value.adjustments.single().settled)
+                compose.onNodeWithText("Home payment").performClick()
+                compose.onNodeWithText("Reset this occurrence").performClick()
+                compose.waitUntil(8000){try{compose.onNodeWithText("Paid").assertDoesNotExist();true}catch(_:AssertionError){false}}
+                assertTrue(store.read().value.adjustments.isEmpty())
+                compose.waitForIdle()
                 compose.onNodeWithText("View: List").performClick()
                 compose.onNodeWithText("Calendar").performClick()
                 compose.onNodeWithText("View: Calendar").assertIsDisplayed()
