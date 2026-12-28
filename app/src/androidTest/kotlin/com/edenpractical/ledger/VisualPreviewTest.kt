@@ -1,6 +1,10 @@
 package com.edenpractical.ledger
 
 import android.graphics.Bitmap
+import android.content.ContentValues
+import android.os.Build
+import android.provider.MediaStore
+import androidx.test.filters.SdkSuppress
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertIsDisplayed
@@ -23,6 +27,7 @@ import java.time.YearMonth
 @RunWith(AndroidJUnit4::class)
 class VisualPreviewTest {
     @get:Rule val compose=createEmptyComposeRule()
+    @SdkSuppress(minSdkVersion=29)
     @Test fun captureTimelineAndSchedules() {
         val instrumentation=InstrumentationRegistry.getInstrumentation()
         val context=instrumentation.targetContext
@@ -39,21 +44,19 @@ class VisualPreviewTest {
             Entry("fixture-power","Electricity",first.plusDays(3),9800,Direction.EXPENSE,Repeat.MONTHLY,true),
             Entry("fixture-water","Water",first.plusDays(6),4200,Direction.EXPENSE,Repeat.MONTHLY,true)
         )
-        val out=File(files,"visual-qa")
-        assertTrue(out.mkdirs()||out.isDirectory)
         try {
             assertEquals(WriteStatus.OK,store.write(Plan(first,130000L,entries)))
             ActivityScenario.launch(MainActivity::class.java).use {
                 compose.waitUntil(8000){try{compose.onNodeWithText("Projected month-end balance").fetchSemanticsNode();true}catch(_:AssertionError){false}catch(_:IllegalStateException){false}}
                 compose.onNodeWithText("Projected month-end balance").assertIsDisplayed()
-                capture(out,"timeline.png")
+                capture("timeline.png")
                 compose.onNodeWithText("Schedules").performClick()
                 compose.onNodeWithText("Manage schedules").assertIsDisplayed()
                 compose.onNodeWithText("Home payment").assertIsDisplayed()
-                capture(out,"schedules.png")
+                capture("schedules.png")
                 compose.onNodeWithText("+ Bill").performClick()
                 compose.onNodeWithText("Add bill").assertIsDisplayed()
-                capture(out,"add-bill.png")
+                capture("add-bill.png")
                 compose.onNodeWithText("Cancel").performClick()
             }
         } finally {
@@ -63,15 +66,36 @@ class VisualPreviewTest {
             File(files,"ledger.record.new").delete()
         }
     }
-    private fun capture(directory:File,name:String){
+    private fun capture(name:String){
+        check(Build.VERSION.SDK_INT>=29)
         compose.waitForIdle()
-        InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+        val instrumentation=InstrumentationRegistry.getInstrumentation()
+        instrumentation.waitForIdleSync()
+        val automation=instrumentation.uiAutomation
+        automation.waitForIdle(350,5000)
+        automation.takeScreenshot()?.recycle()
         Thread.sleep(250)
-        val bitmap=InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
-            ?: error("No native screenshot")
+        val bitmap=automation.takeScreenshot() ?: error("No native screenshot")
+        val resolver=instrumentation.targetContext.contentResolver
         try {
             assertTrue(bitmap.width>=400 && bitmap.height>=600)
-            File(directory,name).outputStream().use{assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG,100,it))}
+            val uri=checkNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME,name)
+                put(MediaStore.Images.Media.MIME_TYPE,"image/png")
+                put(MediaStore.Images.Media.RELATIVE_PATH,"Pictures/EdenLedger-VisualQA")
+                put(MediaStore.Images.Media.IS_PENDING,1)
+            }))
+            try {
+                checkNotNull(resolver.openOutputStream(uri)).use {
+                    check(bitmap.compress(Bitmap.CompressFormat.PNG,100,it))
+                }
+                check(resolver.update(uri,ContentValues().apply {
+                    put(MediaStore.Images.Media.IS_PENDING,0)
+                },null,null)==1)
+            } catch(error:Throwable){
+                resolver.delete(uri,null,null)
+                throw error
+            }
         } finally {bitmap.recycle()}
     }
 }

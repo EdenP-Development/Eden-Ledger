@@ -41,9 +41,7 @@ jobs:
           script: |
             gradle --no-daemon :app:connectedDebugAndroidTest
             mkdir -p qa/visual
-            adb exec-out run-as com.edenpractical.ledger.debug cat files/visual-qa/timeline.png > qa/visual/timeline.png
-            adb exec-out run-as com.edenpractical.ledger.debug cat files/visual-qa/schedules.png > qa/visual/schedules.png
-            adb exec-out run-as com.edenpractical.ledger.debug cat files/visual-qa/add-bill.png > qa/visual/add-bill.png
+            adb pull /sdcard/Pictures/EdenLedger-VisualQA/. qa/visual/
       - name: Verify native PNG captures
         run: |
           python - <<'PY'
@@ -74,3 +72,11 @@ jobs:
           path: qa/
           if-no-files-found: error
           retention-days: 7
+      - name: Preserve screenshot diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Eden-Ledger-visual-diagnostic
+          path: qa/visual/
+          if-no-files-found: ignore
+          retention-days: 3
