@@ -60,7 +60,7 @@ jobs:
           python - <<'PY'
           from pathlib import Path
           import struct
-          for name in ('timeline.png','schedules.png','add-bill.png','compact-list.png','calendar.png','pay-periods.png','edit-occurrence.png','backups.png','restore-preview.png','utility-history.png','partial-payments.png','payment-shortcuts.png','payment-app-picker.png','report-options.png','report-preview.png','imported-payment-history.png','calendar-widget.png','summary-widgets.png','quick-actions-widget.png','quick-expense.png'):
+          for name in ('timeline.png','schedules.png','add-bill.png','compact-list.png','calendar.png','pay-periods.png','edit-occurrence.png','backups.png','restore-preview.png','utility-history.png','partial-payments.png','payment-shortcuts.png','payment-app-picker.png','report-options.png','report-preview.png','imported-payment-history.png','calendar-widget.png','summary-widgets.png','quick-actions-widget.png','quick-expense.png','debt-overview.png','add-debt.png'):
               p=Path('qa/visual')/name
               data=p.read_bytes()
               print(name,'bytes',len(data),'header',data[:8].hex(),flush=True)

@@ -167,6 +167,22 @@ public final class LedgerChecks {
         bad(()->recordExpense(originalExpensePlan,"keep","Duplicate",expenseDay,100,expenseDay));
         bad(()->recordExpense(originalExpensePlan,"future","Future",expenseDay.plusDays(1),100,expenseDay));
         bad(()->recordExpense(originalExpensePlan,"zero","Zero",expenseDay,0,expenseDay));
+        Debt card=new Debt("card","Synthetic card",DebtType.CREDIT_CARD,"Cards",100000,expenseDay,2500L,2499,null,null,retain.id);
+        Debt affirm=new Debt("bnpl","Synthetic installment",DebtType.BNPL,"Installments",30000,expenseDay,null,0,3,expenseDay.plusDays(2),null);
+        Debt paid=new Debt("paid","Synthetic paid loan",DebtType.PERSONAL,"Other",0,expenseDay,1000L,1000,0,null,null);
+        Plan debtPlan=new Plan(expenseDay,10000L,List.of(retain),originalExpensePlan.adjustments,originalExpensePlan.history,List.of(card,affirm,paid));
+        DebtTotals dt=debtTotals(debtPlan.debts);
+        eq(dt.balanceCents,130000L);eq(dt.knownMinimumCents,2500L);eq(dt.activeCount,2);eq(dt.unknownMinimumCount,1);
+        eq(forecast(debtPlan,YearMonth.from(expenseDay)).expenses,forecast(originalExpensePlan,YearMonth.from(expenseDay)).expenses);
+        eq(forecast(debtPlan,YearMonth.from(expenseDay)).closing,forecast(originalExpensePlan,YearMonth.from(expenseDay)).closing);
+        eq(recordExpense(debtPlan,"new-expense","Fictional expense",expenseDay,100,expenseDay).debts.size(),3);
+        eq(card.withoutLink().linkedEntryId,null);eq(card.withoutLink().balanceCents,card.balanceCents);
+        bad(()->new Debt("bad","Bad",DebtType.OTHER,"Other",-1,expenseDay,null,null,null,null,null));
+        bad(()->new Debt("bad","Bad",DebtType.OTHER,"Other",100,expenseDay,null,-1,null,null,null));
+        bad(()->new Plan(expenseDay,10000L,List.of(retain),List.of(),List.of(),List.of(card,card)));
+        bad(()->new Plan(expenseDay,10000L,List.of(),List.of(),List.of(),List.of(card)));
+        Debt sameLink=new Debt("other","Synthetic other",DebtType.OTHER,"Other",10,expenseDay,null,null,null,null,retain.id);
+        bad(()->new Plan(expenseDay,10000L,List.of(retain),List.of(),List.of(),List.of(card,sameLink)));
         System.out.println("Ledger checks passed");
     }
     public static void main(String[] args){run();}

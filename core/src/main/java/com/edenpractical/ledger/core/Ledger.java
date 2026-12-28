@@ -122,12 +122,52 @@ public final class Ledger {
     private static List<Object> paymentFingerprint(String entryId,LocalDate date,long cents){
         return Arrays.asList(entryId,date,cents);
     }
+    public enum DebtType { CREDIT_CARD, VEHICLE, BNPL, PERSONAL, MORTGAGE, STUDENT, MEDICAL, OTHER }
+    /** User-entered debt snapshot, not a scheduled transaction or inferred payoff. */
+    public static final class Debt {
+        public final String id,name,group,linkedEntryId;
+        public final DebtType type;
+        public final long balanceCents;
+        public final Long minimumCents;
+        public final Integer aprBps,remainingInstallments;
+        public final LocalDate balanceDate,nextDue;
+        public Debt(String id,String name,DebtType type,String group,long balanceCents,LocalDate balanceDate,Long minimumCents,Integer aprBps,Integer remainingInstallments,LocalDate nextDue,String linkedEntryId){
+            if(id==null||id.trim().isEmpty()||id.length()>80||name==null||name.trim().isEmpty()||name.length()>100||
+                type==null||group==null||group.trim().isEmpty()||group.length()>80||balanceCents<0||balanceCents>MAX_CENTS||!validDate(balanceDate)||
+                (minimumCents!=null&&(minimumCents<0||minimumCents>MAX_CENTS))||(aprBps!=null&&(aprBps<0||aprBps>100000))||
+                (remainingInstallments!=null&&(remainingInstallments<0||remainingInstallments>600))||(nextDue!=null&&!validDate(nextDue))||
+                (linkedEntryId!=null&&(linkedEntryId.trim().isEmpty()||linkedEntryId.length()>80)))
+                throw new IllegalArgumentException("Invalid debt account");
+            this.id=id;this.name=name.trim();this.type=type;this.group=group.trim();this.balanceCents=balanceCents;this.balanceDate=balanceDate;
+            this.minimumCents=minimumCents;this.aprBps=aprBps;this.remainingInstallments=remainingInstallments;this.nextDue=nextDue;this.linkedEntryId=linkedEntryId;
+        }
+        public Debt withoutLink(){return new Debt(id,name,type,group,balanceCents,balanceDate,minimumCents,aprBps,remainingInstallments,nextDue,null);}
+    }
+    /** Group totals keep unknown minimum counts explicit; paid accounts do not contribute an obligation. */
+    public static final class DebtTotals {
+        public final long balanceCents,knownMinimumCents;
+        public final int activeCount,unknownMinimumCount;
+        private DebtTotals(long balanceCents,long knownMinimumCents,int activeCount,int unknownMinimumCount){
+            this.balanceCents=balanceCents;this.knownMinimumCents=knownMinimumCents;this.activeCount=activeCount;this.unknownMinimumCount=unknownMinimumCount;
+        }
+    }
+    public static DebtTotals debtTotals(List<Debt> debts){
+        long balance=0,minimum=0;int active=0,unknown=0;
+        for(Debt debt:debts){
+            balance=Math.addExact(balance,debt.balanceCents);
+            if(debt.balanceCents==0)continue;
+            active++;
+            if(debt.minimumCents==null)unknown++;else minimum=Math.addExact(minimum,debt.minimumCents);
+        }
+        return new DebtTotals(balance,minimum,active,unknown);
+    }
     public static final class Plan {
         public final LocalDate openingDate;
         public final Long openingCents; // null: not yet specified
         public final List<Entry> entries;
         public final List<Adjustment> adjustments;
         public final List<HistoricalPayment> history;
+        public final List<Debt> debts;
         public Plan(LocalDate openingDate,Long openingCents,List<Entry> entries) {
             this(openingDate,openingCents,entries,Collections.emptyList());
         }
@@ -135,6 +175,9 @@ public final class Ledger {
             this(openingDate,openingCents,entries,adjustments,Collections.emptyList());
         }
         public Plan(LocalDate openingDate,Long openingCents,List<Entry> entries,List<Adjustment> adjustments,List<HistoricalPayment> history) {
+            this(openingDate,openingCents,entries,adjustments,history,Collections.emptyList());
+        }
+        public Plan(LocalDate openingDate,Long openingCents,List<Entry> entries,List<Adjustment> adjustments,List<HistoricalPayment> history,List<Debt> debts) {
             if(!validDate(openingDate)||openingCents!=null&&(openingCents < -MAX_CENTS||openingCents > MAX_CENTS)||
                entries==null||entries.size()>500) throw new IllegalArgumentException("Invalid plan");
             Set<String> ids=new HashSet<>();
@@ -163,6 +206,17 @@ public final class Ledger {
                    !historyIds.add(payment.id)||!fingerprints.add(paymentFingerprint(payment.entryId,payment.date,payment.cents)))
                     throw new IllegalArgumentException("Historical payment must be unique and before the opening balance and bill schedule");
             }
+            if(debts==null||debts.size()>200)throw new IllegalArgumentException("Too many debt accounts");
+            Set<String> debtIds=new HashSet<>(),linkedBills=new HashSet<>();
+            for(Debt debt:debts){
+                if(debt==null||!debtIds.add(debt.id))throw new IllegalArgumentException("Duplicate debt account");
+                if(debt.linkedEntryId!=null){
+                    Entry bill=byId.get(debt.linkedEntryId);
+                    if(bill==null||bill.direction!=Direction.EXPENSE||!linkedBills.add(debt.linkedEntryId))
+                        throw new IllegalArgumentException("Debt link must match a unique existing bill");
+                }
+            }
+            this.debts=Collections.unmodifiableList(new ArrayList<>(debts));
             this.history=Collections.unmodifiableList(new ArrayList<>(history));
             this.adjustments=Collections.unmodifiableList(new ArrayList<>(adjustments));
             this.openingDate=openingDate;this.openingCents=openingCents;
@@ -244,7 +298,7 @@ public final class Ledger {
         entries.add(expense);
         List<Adjustment> adjustments=new ArrayList<>(plan.adjustments);
         adjustments.add(new Adjustment(expense.id,date,date,cents,false,true));
-        return new Plan(plan.openingDate,plan.openingCents,entries,adjustments,plan.history);
+        return new Plan(plan.openingDate,plan.openingCents,entries,adjustments,plan.history,plan.debts);
     }
     /** Original official payday markers, not extra transactions. Actual deposit edits do not move them. */
     public static Map<LocalDate,Integer> officialPaydays(Plan plan,YearMonth month){

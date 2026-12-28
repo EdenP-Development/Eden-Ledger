@@ -272,13 +272,13 @@ class MainActivity : ComponentActivity() {
                         }
                         historyReview?.let{review->HistoryImportDialog(review,{historyReview=null}){payments->
                             historyReview=null
-                            val next=runCatching{Plan(data.openingDate,data.openingCents,data.entries,data.adjustments,data.history+payments)}.getOrNull()
+                            val next=runCatching{Plan(data.openingDate,data.openingCents,data.entries,data.adjustments,data.history+payments,data.debts)}.getOrNull()
                             if(next!=null)save(next)else notice="Historical payments conflict with the current plan. Nothing was changed."
                         }}
                         importReview?.let { review ->
                             ImportReviewDialog(review,{importReview=null}){ entries ->
                                 importReview=null
-                                save(Plan(data.openingDate,data.openingCents,data.entries+entries,data.adjustments,data.history))
+                                save(Plan(data.openingDate,data.openingCents,data.entries+entries,data.adjustments,data.history,data.debts))
                             }
                         }
                         if(importError) AlertDialog(onDismissRequest={importError=false},
@@ -330,20 +330,24 @@ private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Mo
     var history by remember { mutableStateOf<Entry?>(null) }
     var manageHistory by remember { mutableStateOf<Entry?>(null) }
     var schedules by remember { mutableStateOf(false) }
+    var debtsScreen by remember { mutableStateOf(false) }
+    var addDebt by remember{mutableStateOf(false)}
+    var editDebt by remember{mutableStateOf<Debt?>(null)}
+    var deleteDebt by remember{mutableStateOf<Debt?>(null)}
     var details by remember { mutableStateOf(false) }
     var viewMode by remember { mutableStateOf("List") }
     var viewMenu by remember { mutableStateOf(false) }
     var selectedDay by remember { mutableStateOf(LocalDate.now()) }
     fun switchMonth(target:YearMonth){month=target;selectedDay=if(target==YearMonth.now())LocalDate.now() else target.atDay(1)}
     LaunchedEffect(calendarRequest){
-        calendarRequest?.let{request->month=YearMonth.from(request.date);selectedDay=request.date;viewMode="Calendar";schedules=false}
+        calendarRequest?.let{request->month=YearMonth.from(request.date);selectedDay=request.date;viewMode="Calendar";schedules=false;debtsScreen=false}
     }
     LaunchedEffect(quickRequest){
         quickRequest?.let{request->
-            if(add!=null||edit!=null||occurrence!=null||opening||delete!=null||history!=null||manageHistory!=null||quickExpense){
+            if(add!=null||edit!=null||occurrence!=null||opening||delete!=null||history!=null||manageHistory!=null||quickExpense||addDebt||editDebt!=null||deleteDebt!=null){
                 android.widget.Toast.makeText(context,"Finish the current edit, then tap the widget again.",android.widget.Toast.LENGTH_SHORT).show()
             }else if(!busy){
-                switchMonth(YearMonth.now());schedules=false;viewMenu=false
+                switchMonth(YearMonth.now());schedules=false;debtsScreen=false;viewMenu=false
                 when(request.action){
                     QuickAction.EXPENSE->quickExpense=true
                     QuickAction.BILL->add=Direction.EXPENSE
@@ -366,14 +370,17 @@ private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Mo
             Text(if(busy || status.contains("not confirmed")) status else "Local plan · Synthetic data only",
                 style=MaterialTheme.typography.bodySmall,color=if(status.contains("not confirmed")) colors.error else colors.onSurfaceVariant)
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                FilterChip(selected=!schedules,onClick={schedules=false},label={Text("Timeline")},modifier=Modifier.weight(1f))
-                FilterChip(selected=schedules,onClick={schedules=true},label={Text("Schedules")},modifier=Modifier.weight(1f))
+                FilterChip(selected=!schedules&&!debtsScreen,onClick={schedules=false;debtsScreen=false},label={Text("Timeline")},modifier=Modifier.weight(1f))
+                FilterChip(selected=schedules&&!debtsScreen,onClick={schedules=true;debtsScreen=false},label={Text("Schedules")},modifier=Modifier.weight(1f))
+                FilterChip(selected=debtsScreen,onClick={debtsScreen=true;schedules=false},label={Text("Debts")},modifier=Modifier.weight(1f))
             }
         }
         HorizontalDivider()
         LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(10.dp),
             contentPadding=PaddingValues(top=12.dp,bottom=16.dp)) {
-            if(!schedules) {
+            if(debtsScreen){
+                debtItems(plan,busy,{editDebt=it},{deleteDebt=it})
+            }else if(!schedules) {
                 item {
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){
                         TextButton(onClick={switchMonth(month.minusMonths(1))},enabled=month.year>2000||month.monthValue>1,
@@ -598,36 +605,47 @@ private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Mo
         }
         Surface(tonalElevation=3.dp) {
             Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=10.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                if(debtsScreen){
+                    Button(onClick={addDebt=true},enabled=!busy,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text("+ Debt")}
+                }else{
                 OutlinedButton(onClick={add=Direction.INCOME},enabled=!busy,modifier=Modifier.weight(1f).heightIn(min=48.dp),contentPadding=PaddingValues(horizontal=6.dp,vertical=8.dp)){Text("+ Income")}
                 Button(onClick={add=Direction.EXPENSE},enabled=!busy,modifier=Modifier.weight(1f).heightIn(min=48.dp),contentPadding=PaddingValues(horizontal=6.dp,vertical=8.dp)){Text("+ Bill")}
                 OutlinedButton(onClick={quickExpense=true},enabled=!busy,modifier=Modifier.weight(1f).heightIn(min=48.dp),contentPadding=PaddingValues(horizontal=6.dp,vertical=8.dp)){Text("+ Expense")}
+                }
             }
         }
     }
+    if(addDebt||editDebt!=null)DebtDialog(plan,editDebt,busy,{addDebt=false;editDebt=null}){d->
+        save(Plan(plan.openingDate,plan.openingCents,plan.entries,plan.adjustments,plan.history,plan.debts.filterNot{it.id==d.id}+d))
+        addDebt=false;editDebt=null
+    }
+    deleteDebt?.let{d->AlertDialog(onDismissRequest={deleteDebt=null},title={Text("Delete debt account?")},text={Text("Removes this balance snapshot. Any linked bill schedule and recorded payments stay unchanged.")},confirmButton={TextButton(enabled=!busy,onClick={
+        save(Plan(plan.openingDate,plan.openingCents,plan.entries,plan.adjustments,plan.history,plan.debts.filterNot{it.id==d.id}));deleteDebt=null
+    }){Text("Delete debt")}},dismissButton={TextButton(onClick={deleteDebt=null}){Text("Cancel")}})}
     if(quickExpense)QuickExpenseDialog(plan,busy,{quickExpense=false}){updated->save(updated);quickExpense=false}
     val kind=add
     val old=edit
     if(kind!=null||old!=null) EntryDialog(old,kind ?: old!!.direction,if(month==YearMonth.now())LocalDate.now() else month.atDay(1),{add=null;edit=null}){e->
         require(old==null || plan.adjustments.none{it.entryId==old.id} || (old.date==e.date && old.repeat==e.repeat)) { "Reset individual adjustments before changing the schedule date or recurrence." }
-        save(Plan(plan.openingDate,plan.openingCents,plan.entries.filterNot{it.id==e.id}+e,plan.adjustments,plan.history))
+        save(Plan(plan.openingDate,plan.openingCents,plan.entries.filterNot{it.id==e.id}+e,plan.adjustments,plan.history,plan.debts))
         add=null;edit=null
     }
     occurrence?.let { event ->
         OccurrenceDialog(event,plan.adjustments.firstOrNull{it.key()==event.occurrenceKey()},{occurrence=null}){ adjustment ->
             val updated=plan.adjustments.filterNot{it.key()==event.occurrenceKey()}+listOfNotNull(adjustment)
-            save(Plan(plan.openingDate,plan.openingCents,plan.entries,updated,plan.history))
+            save(Plan(plan.openingDate,plan.openingCents,plan.entries,updated,plan.history,plan.debts))
             occurrence=null
         }
     }
     history?.let { bill -> BillHistoryDialog(plan,bill,minOf(month,YearMonth.now()),{history=null},{manageHistory=bill}) }
-    manageHistory?.let{bill->ManageHistoryDialog(plan.history.filter{it.entryId==bill.id},busy,{manageHistory=null}){record->save(Plan(plan.openingDate,plan.openingCents,plan.entries,plan.adjustments,plan.history.filterNot{it.id==record.id}))}}
+    manageHistory?.let{bill->ManageHistoryDialog(plan.history.filter{it.entryId==bill.id},busy,{manageHistory=null}){record->save(Plan(plan.openingDate,plan.openingCents,plan.entries,plan.adjustments,plan.history.filterNot{it.id==record.id},plan.debts))}}
     if(opening) OpeningDialog(plan,{opening=false}){d,c->
-        save(Plan(d,c,plan.entries,plan.adjustments,plan.history));opening=false
+        save(Plan(d,c,plan.entries,plan.adjustments,plan.history,plan.debts));opening=false
     }
     delete?.let { target ->
         AlertDialog(onDismissRequest={delete=null},title={Text("Delete scheduled entry?")},
-            text={Text("This removes the entire schedule, including its adjustments, imported history and paid/received records.")},
-            confirmButton={TextButton(onClick={save(Plan(plan.openingDate,plan.openingCents,plan.entries.filterNot{it.id==target.id},plan.adjustments.filterNot{it.entryId==target.id},plan.history.filterNot{it.entryId==target.id}));delete=null}){Text("Delete")}},
+            text={Text("This removes the entire schedule, including adjustments, imported history and paid/received records. Any linked debt account is retained and unlinked.")},
+            confirmButton={TextButton(onClick={save(Plan(plan.openingDate,plan.openingCents,plan.entries.filterNot{it.id==target.id},plan.adjustments.filterNot{it.entryId==target.id},plan.history.filterNot{it.entryId==target.id},plan.debts.map{if(it.linkedEntryId==target.id)it.withoutLink() else it}));delete=null}){Text("Delete")}},
             dismissButton={TextButton(onClick={delete=null}){Text("Cancel")}})
     }
 }
@@ -906,7 +924,7 @@ private fun LedgerCalendar(month:YearMonth,selected:LocalDate,groups:Map<LocalDa
 @Composable private fun BackupMenu(close:()->Unit,export:()->Unit,restore:()->Unit,previous:()->Unit){
     AlertDialog(onDismissRequest=close,title={Text("Backups")},text={
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
-            Text("Save or restore your full ledger, including schedules, amounts, opening balance and paid/received history.")
+            Text("Save or restore your full ledger, including schedules, amounts, opening balance, recorded history and debt accounts.")
             Text("Backup files are not encrypted. Choose a private local folder. Files may be synced by your chosen storage provider.",style=MaterialTheme.typography.bodySmall)
             Button(onClick=export,modifier=Modifier.fillMaxWidth()){Text("Export backup")}
             OutlinedButton(onClick=restore,modifier=Modifier.fillMaxWidth()){Text("Restore from file")}
@@ -922,12 +940,14 @@ private fun LedgerCalendar(month:YearMonth,selected:LocalDate,groups:Map<LocalDa
             Text("Current plan",fontWeight=FontWeight.SemiBold)
             Summary("Schedules",current.entries.size.toString())
             Summary("Adjustments",current.adjustments.size.toString())
+            Summary("Debt accounts",current.debts.size.toString())
             Summary("Opening balance",money(current.openingCents))
             Summary("Opening date",current.openingDate.toString())
             HorizontalDivider()
             Text("Backup plan",fontWeight=FontWeight.SemiBold)
             Summary("Schedules",next.entries.size.toString())
             Summary("Adjustments",next.adjustments.size.toString())
+            Summary("Debt accounts",next.debts.size.toString())
             Summary("Opening balance",money(next.openingCents))
             Summary("Opening date",next.openingDate.toString())
             Text("This replaces the full current plan, not just new bills. The app saves the current plan before replacing it. Export separately to keep more than one backup.",style=MaterialTheme.typography.bodySmall)
