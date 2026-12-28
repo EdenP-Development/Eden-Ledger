@@ -60,14 +60,16 @@ jobs:
           python - <<'PY'
           from pathlib import Path
           import struct
-          for name in ('timeline.png','schedules.png','add-bill.png','compact-list.png','calendar.png','pay-periods.png','edit-occurrence.png','backups.png','restore-preview.png','utility-history.png','partial-payments.png','payment-shortcuts.png','payment-app-picker.png','report-options.png','report-preview.png','imported-payment-history.png','calendar-widget.png','summary-widgets.png'):
+          for name in ('timeline.png','schedules.png','add-bill.png','compact-list.png','calendar.png','pay-periods.png','edit-occurrence.png','backups.png','restore-preview.png','utility-history.png','partial-payments.png','payment-shortcuts.png','payment-app-picker.png','report-options.png','report-preview.png','imported-payment-history.png','calendar-widget.png','summary-widgets.png','quick-actions-widget.png','quick-expense.png'):
               p=Path('qa/visual')/name
               data=p.read_bytes()
               print(name,'bytes',len(data),'header',data[:8].hex(),flush=True)
-              if len(data)<10000 or data[:8]!=bytes.fromhex('89504e470d0a1a0a'):
+              minimum_bytes=2500 if name=='quick-actions-widget.png' else 10000
+              if len(data)<minimum_bytes or data[:8]!=bytes.fromhex('89504e470d0a1a0a'):
                   raise SystemExit(f'invalid capture {name}')
               w,h=struct.unpack('>II',data[16:24])
-              if w<400 or h<600: raise SystemExit(f'invalid dimensions {name}: {w}x{h}')
+              minimum_height=140 if name=='quick-actions-widget.png' else 600
+              if w<400 or h<minimum_height: raise SystemExit(f'invalid dimensions {name}: {w}x{h}')
               print(name,w,h,len(data))
           PY
       - name: Verify QA package and name artifact

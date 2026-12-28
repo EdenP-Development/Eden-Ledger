@@ -15,7 +15,7 @@ import androidx.compose.ui.unit.dp
     AlertDialog(onDismissRequest=close,title={Text("Home-screen widgets")},text={
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text("Touch and hold an empty area of your Android home screen, choose Widgets, then find Eden Ledger.")
-            Text("Calendar · Upcoming bills · Next payday",style=MaterialTheme.typography.bodyMedium)
+            Text("Calendar · Upcoming bills · Next payday · Quick actions",style=MaterialTheme.typography.bodyMedium)
             HorizontalDivider()
             Text("What can be visible on your home screen?",style=MaterialTheme.typography.titleSmall)
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
@@ -26,7 +26,7 @@ import androidx.compose.ui.unit.dp
                 Checkbox(checked=amounts,onCheckedChange={amounts=it})
                 Text("Show amounts and projected balance")
             }
-            Text("Both are off by default. Anyone viewing your screen may see selected details. Launchers can retain widget previews. Calendar always shows dates and status only.",style=MaterialTheme.typography.bodySmall)
+            Text("Both are off by default. Anyone viewing your screen may see selected details. Launchers can retain widget previews. Calendar always shows dates and status only. Quick actions never display your records.",style=MaterialTheme.typography.bodySmall)
         }
     },confirmButton={TextButton(onClick={save(WidgetPrivacy(names,amounts))}){Text("Save widget settings")}},dismissButton={TextButton(onClick=close){Text("Cancel")}})
 }

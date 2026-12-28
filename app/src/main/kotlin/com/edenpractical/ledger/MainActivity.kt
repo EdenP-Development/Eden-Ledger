@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -55,9 +56,11 @@ private fun amountText(cents: Long?) = cents?.let { BigDecimal.valueOf(it,2).toP
 private fun Repeat.label() = name.lowercase().replaceFirstChar { it.uppercase() }
 
 private data class CalendarRequest(val date:LocalDate,val sequence:Int)
+private data class QuickRequest(val action:QuickAction,val sequence:Int)
 class MainActivity : ComponentActivity() {
     private var calendarRequest by mutableStateOf<CalendarRequest?>(null)
     private var calendarSequence=0
+    private var quickRequest by mutableStateOf<QuickRequest?>(null)
     private var widgetSettings by mutableStateOf<WidgetPrivacy?>(null)
     private fun updateWidgetPrivacy(value:WidgetPrivacy){
         WidgetPrivacy.save(applicationContext,value)
@@ -67,16 +70,26 @@ class MainActivity : ComponentActivity() {
             SummaryWidgets.refresh(applicationContext,if(read.status==ReadStatus.OK||read.status==ReadStatus.EMPTY)read.value else null)
         }
     }
-    private fun readCalendarIntent(intent:Intent?){
+    private fun readWidgetIntent(intent:Intent?,warm:Boolean=false){
         val uri=intent?.data ?: return
-        if(uri.scheme!="edenledger"||uri.host!="calendar"||uri.pathSegments.size!=1)return
-        val date=runCatching{LocalDate.parse(uri.pathSegments.single())}.getOrNull() ?: return
-        if(Ledger.validDate(date))calendarRequest=CalendarRequest(date,++calendarSequence)
+        if(uri.scheme!="edenledger"||uri.pathSegments.size!=1)return
+        if(uri.host=="quick"){
+            val action=QuickAction.values().firstOrNull{it.route==uri.pathSegments.single()} ?: return
+            if(warm&&(busy||!writable||widgetSettings!=null||notice!=null||backupMenu||restoreReview!=null||reportMonth!=null||reportPreview!=null||importReview!=null||importError||historyReview!=null)){
+                android.widget.Toast.makeText(this,"Finish the current Ledger action, then tap the widget again.",android.widget.Toast.LENGTH_SHORT).show()
+                return
+            }
+            calendarRequest=null
+            quickRequest=QuickRequest(action,++calendarSequence)
+        }else if(uri.host=="calendar"){
+            val date=runCatching{LocalDate.parse(uri.pathSegments.single())}.getOrNull() ?: return
+            if(Ledger.validDate(date)){quickRequest=null;calendarRequest=CalendarRequest(date,++calendarSequence)}
+        }
     }
     override fun onNewIntent(intent:Intent){
         super.onNewIntent(intent)
         setIntent(intent)
-        readCalendarIntent(intent)
+        readWidgetIntent(intent,true)
     }
     private var plan by mutableStateOf<Plan?>(null)
     private var busy by mutableStateOf(true)
@@ -216,7 +229,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        readCalendarIntent(intent)
+        if(savedInstanceState==null||intent?.data?.host=="calendar")readWidgetIntent(intent)
         val directory = filesDir
         StorageQueue.worker.execute {
             val read = planStore(directory).read()
@@ -240,7 +253,7 @@ class MainActivity : ComponentActivity() {
                     else {
                         LedgerScreen(data, busy || !writable, status, Modifier.padding(padding), {save(it)},
                             {chooseImport.launch(arrayOf("application/json","text/plain","application/octet-stream"))},
-                            {backupMenu=true}, {selectedMonth->reportMonth=selectedMonth}, {chooseHistoryImport.launch(arrayOf("application/json","text/plain","application/octet-stream"))},calendarRequest,{widgetSettings=WidgetPrivacy.read(applicationContext)})
+                            {backupMenu=true}, {selectedMonth->reportMonth=selectedMonth}, {chooseHistoryImport.launch(arrayOf("application/json","text/plain","application/octet-stream"))},calendarRequest,quickRequest,{widgetSettings=WidgetPrivacy.read(applicationContext)})
                         widgetSettings?.let{value->WidgetOptionsDialog(value,{widgetSettings=null},{updateWidgetPrivacy(it)})}
                         reportMonth?.let{initial->ReportOptionsDialog(initial,{reportMonth=null}){first,last,details->reportMonth=null;prepareReport(data,first,last,details)}}
                         reportPreview?.let{snapshot->ReportPreviewDialog(snapshot,busy,{reportPreview=null}){format->exportReport(snapshot,format)}}
@@ -305,9 +318,11 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Modifier, save: (Plan)->Unit, openImport: ()->Unit, openBackups: ()->Unit, openReport: (YearMonth)->Unit, openHistoryImport:()->Unit,calendarRequest:CalendarRequest?,openWidgets:()->Unit) {
+private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Modifier, save: (Plan)->Unit, openImport: ()->Unit, openBackups: ()->Unit, openReport: (YearMonth)->Unit, openHistoryImport:()->Unit,calendarRequest:CalendarRequest?,quickRequest:QuickRequest?,openWidgets:()->Unit) {
     var month by remember { mutableStateOf(YearMonth.now()) }
     var add by remember { mutableStateOf<Direction?>(null) }
+    var quickExpense by remember { mutableStateOf(false) }
+    val context=LocalContext.current
     var edit by remember { mutableStateOf<Entry?>(null) }
     var occurrence by remember { mutableStateOf<Event?>(null) }
     var opening by remember { mutableStateOf(false) }
@@ -322,6 +337,20 @@ private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Mo
     fun switchMonth(target:YearMonth){month=target;selectedDay=if(target==YearMonth.now())LocalDate.now() else target.atDay(1)}
     LaunchedEffect(calendarRequest){
         calendarRequest?.let{request->month=YearMonth.from(request.date);selectedDay=request.date;viewMode="Calendar";schedules=false}
+    }
+    LaunchedEffect(quickRequest){
+        quickRequest?.let{request->
+            if(add!=null||edit!=null||occurrence!=null||opening||delete!=null||history!=null||manageHistory!=null||quickExpense){
+                android.widget.Toast.makeText(context,"Finish the current edit, then tap the widget again.",android.widget.Toast.LENGTH_SHORT).show()
+            }else if(!busy){
+                switchMonth(YearMonth.now());schedules=false;viewMenu=false
+                when(request.action){
+                    QuickAction.EXPENSE->quickExpense=true
+                    QuickAction.BILL->add=Direction.EXPENSE
+                    QuickAction.INCOME->add=Direction.INCOME
+                }
+            }
+        }
     }
     val officialPaydays=remember(plan,month){Ledger.officialPaydays(plan,month)}
     val forecast=remember(plan,month){ Ledger.forecast(plan,month) }
@@ -569,11 +598,13 @@ private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Mo
         }
         Surface(tonalElevation=3.dp) {
             Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=10.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                OutlinedButton(onClick={add=Direction.INCOME},enabled=!busy,modifier=Modifier.weight(1f).heightIn(min=48.dp)){Text("+ Income")}
-                Button(onClick={add=Direction.EXPENSE},enabled=!busy,modifier=Modifier.weight(1f).heightIn(min=48.dp)){Text("+ Bill")}
+                OutlinedButton(onClick={add=Direction.INCOME},enabled=!busy,modifier=Modifier.weight(1f).heightIn(min=48.dp),contentPadding=PaddingValues(horizontal=6.dp,vertical=8.dp)){Text("+ Income")}
+                Button(onClick={add=Direction.EXPENSE},enabled=!busy,modifier=Modifier.weight(1f).heightIn(min=48.dp),contentPadding=PaddingValues(horizontal=6.dp,vertical=8.dp)){Text("+ Bill")}
+                OutlinedButton(onClick={quickExpense=true},enabled=!busy,modifier=Modifier.weight(1f).heightIn(min=48.dp),contentPadding=PaddingValues(horizontal=6.dp,vertical=8.dp)){Text("+ Expense")}
             }
         }
     }
+    if(quickExpense)QuickExpenseDialog(plan,busy,{quickExpense=false}){updated->save(updated);quickExpense=false}
     val kind=add
     val old=edit
     if(kind!=null||old!=null) EntryDialog(old,kind ?: old!!.direction,if(month==YearMonth.now())LocalDate.now() else month.atDay(1),{add=null;edit=null}){e->
@@ -703,6 +734,27 @@ private fun occurrenceStatus(event:Event)=when {
 @Composable private fun Summary(label:String,value:String) {
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(label,Modifier.weight(1f));Text(value)}
 }
+@Composable private fun QuickExpenseDialog(plan:Plan,busy:Boolean,close:()->Unit,submit:(Plan)->Unit){
+    var name by remember{mutableStateOf("")}
+    var amount by remember{mutableStateOf("")}
+    var date by remember{mutableStateOf(LocalDate.now().toString())}
+    var error by remember{mutableStateOf("")}
+    AlertDialog(onDismissRequest=close,title={Text("Record expense")},text={
+        Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Text("A standalone expense already paid. For an existing bill, mark that bill paid instead.",style=MaterialTheme.typography.bodySmall)
+            OutlinedTextField(name,{name=it},modifier=Modifier.testTag("quick-expense-name"),label={Text("Expense name")},singleLine=true)
+            OutlinedTextField(amount,{amount=it},modifier=Modifier.testTag("quick-expense-amount"),label={Text("Amount ($)")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
+            OutlinedTextField(date,{date=it},label={Text("Paid date (YYYY-MM-DD)")},singleLine=true)
+            val d=runCatching{LocalDate.parse(date)}.getOrNull()
+            if(d!=null&&d.isBefore(plan.openingDate))Text("Before your opening balance: records history but does not change the current forecast.",style=MaterialTheme.typography.bodySmall)
+            if(error.isNotEmpty())Text(error,color=MaterialTheme.colorScheme.error)
+        }
+    },confirmButton={TextButton(enabled=!busy,onClick={
+        try{submit(Ledger.recordExpense(plan,UUID.randomUUID().toString(),name,LocalDate.parse(date),parseCents(amount,false),LocalDate.now()))}
+        catch(_:Exception){error="Enter a name, positive amount and valid paid date no later than today. Check the plan limit if saving still fails."}
+    }){Text("Record paid expense")}},dismissButton={TextButton(onClick=close){Text("Cancel")}})
+}
+
 @Composable private fun EntryDialog(old:Entry?,direction:Direction,defaultDate:LocalDate,close:()->Unit,submit:(Entry)->Unit){
     var name by remember{mutableStateOf(old?.name ?: "")}
     val context=LocalContext.current

@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -157,6 +158,22 @@ class VisualPreviewTest {
                 compose.onNodeWithText("Close imported payments").performClick()
                 compose.onNodeWithText("$196.00").assertIsDisplayed()
                 compose.onNodeWithText("Close").performClick()
+                compose.onNodeWithText("+ Expense").performClick()
+                compose.onNodeWithText("Record expense").assertIsDisplayed()
+                capture("quick-expense.png")
+                compose.onNodeWithText("Cancel").performClick()
+                assertEquals(5,store.read().value.entries.size)
+                compose.onNodeWithText("+ Expense").performClick()
+                compose.onNodeWithTag("quick-expense-name").performTextInput("Synthetic purchase")
+                compose.onNodeWithTag("quick-expense-amount").performTextInput("12.34")
+                compose.onNodeWithText("Record paid expense").performClick()
+                compose.waitUntil(8000){store.read().value.entries.size==6}
+                val recorded=store.read().value
+                val expense=recorded.entries.single{it.name=="Synthetic purchase"}
+                assertEquals(1234L,expense.cents)
+                assertEquals(Repeat.ONCE,expense.repeat)
+                assertTrue(recorded.adjustments.single{it.entryId==expense.id}.settled)
+                assertEquals(1234L,recorded.adjustments.single{it.entryId==expense.id}.cents)
             }
         } finally {
             // Only the fixture created by this test, after first confirming no record existed.

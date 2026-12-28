@@ -234,6 +234,18 @@ public final class Ledger {
           .thenComparing(e->e.entry.id));
         return result;
     }
+    /** Record a standalone actual expense, preserving existing schedules and history.
+     * This is not a payment against an existing bill; that uses its occurrence adjustment. */
+    public static Plan recordExpense(Plan plan,String id,String name,LocalDate date,long cents,LocalDate today){
+        if(plan==null||!validDate(today)||!validDate(date)||date.isAfter(today))throw new IllegalArgumentException("Enter an actual expense date no later than today");
+        if(plan.entries.stream().anyMatch(e->e.id.equals(id)))throw new IllegalArgumentException("Expense already exists");
+        Entry expense=new Entry(id,name,date,cents,Direction.EXPENSE,Repeat.ONCE,false);
+        List<Entry> entries=new ArrayList<>(plan.entries);
+        entries.add(expense);
+        List<Adjustment> adjustments=new ArrayList<>(plan.adjustments);
+        adjustments.add(new Adjustment(expense.id,date,date,cents,false,true));
+        return new Plan(plan.openingDate,plan.openingCents,entries,adjustments,plan.history);
+    }
     /** Original official payday markers, not extra transactions. Actual deposit edits do not move them. */
     public static Map<LocalDate,Integer> officialPaydays(Plan plan,YearMonth month){
         LocalDate first=month.atDay(1),last=month.atEndOfMonth();

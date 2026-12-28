@@ -151,6 +151,22 @@ public final class LedgerChecks {
         FinancialReportChecks.main(new String[0]);
         HistoryChecks.main(new String[0]);
         WidgetSummaryChecks.main(new String[0]);
+        LocalDate expenseDay=d("2027-01-07");
+        Entry retain=new Entry("keep","Synthetic utility",expenseDay,1000,Direction.EXPENSE,Repeat.MONTHLY,true);
+        Plan originalExpensePlan=new Plan(expenseDay,10000L,List.of(retain),List.of(),List.of(new HistoricalPayment("old-expense",retain.id,expenseDay.minusDays(1),200)));
+        Plan recordedExpense=recordExpense(originalExpensePlan,"expense","Synthetic purchase",expenseDay,1500,expenseDay);
+        eq(recordedExpense.entries.size(),2);eq(recordedExpense.adjustments.size(),1);
+        eq(recordedExpense.history.size(),1);eq(originalExpensePlan.entries.size(),1);
+        eq(forecast(recordedExpense,YearMonth.from(expenseDay)).expenses,2500L);
+        eq(forecast(recordedExpense,YearMonth.from(expenseDay)).closing,7500L);
+        eq(events(recordedExpense,expenseDay,expenseDay).stream().filter(e->e.entry.id.equals("expense")).count(),1L);
+        eq(events(recordedExpense,expenseDay,expenseDay).stream().filter(e->e.entry.id.equals("expense")).findFirst().get().settled,true);
+        Plan earlier=recordExpense(originalExpensePlan,"before","Synthetic prior expense",expenseDay.minusDays(1),300,expenseDay);
+        eq(forecast(earlier,YearMonth.from(expenseDay)).closing,9000L);
+        eq(forecast(earlier,YearMonth.from(expenseDay)).expenses,1300L);
+        bad(()->recordExpense(originalExpensePlan,"keep","Duplicate",expenseDay,100,expenseDay));
+        bad(()->recordExpense(originalExpensePlan,"future","Future",expenseDay.plusDays(1),100,expenseDay));
+        bad(()->recordExpense(originalExpensePlan,"zero","Zero",expenseDay,0,expenseDay));
         System.out.println("Ledger checks passed");
     }
     public static void main(String[] args){run();}
