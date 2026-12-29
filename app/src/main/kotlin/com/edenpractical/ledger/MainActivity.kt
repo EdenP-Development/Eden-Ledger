@@ -331,6 +331,7 @@ private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Mo
     var manageHistory by remember { mutableStateOf<Entry?>(null) }
     var schedules by remember { mutableStateOf(false) }
     var debtsScreen by remember { mutableStateOf(false) }
+    var compareDebt by remember{mutableStateOf(false)}
     var addDebt by remember{mutableStateOf(false)}
     var editDebt by remember{mutableStateOf<Debt?>(null)}
     var deleteDebt by remember{mutableStateOf<Debt?>(null)}
@@ -344,7 +345,7 @@ private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Mo
     }
     LaunchedEffect(quickRequest){
         quickRequest?.let{request->
-            if(add!=null||edit!=null||occurrence!=null||opening||delete!=null||history!=null||manageHistory!=null||quickExpense||addDebt||editDebt!=null||deleteDebt!=null){
+            if(add!=null||edit!=null||occurrence!=null||opening||delete!=null||history!=null||manageHistory!=null||quickExpense||compareDebt||addDebt||editDebt!=null||deleteDebt!=null){
                 android.widget.Toast.makeText(context,"Finish the current edit, then tap the widget again.",android.widget.Toast.LENGTH_SHORT).show()
             }else if(!busy){
                 switchMonth(YearMonth.now());schedules=false;debtsScreen=false;viewMenu=false
@@ -379,7 +380,7 @@ private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Mo
         LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(10.dp),
             contentPadding=PaddingValues(top=12.dp,bottom=16.dp)) {
             if(debtsScreen){
-                debtItems(plan,busy,{editDebt=it},{deleteDebt=it})
+                debtItems(plan,busy,{editDebt=it},{deleteDebt=it},{compareDebt=true})
             }else if(!schedules) {
                 item {
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){
@@ -616,6 +617,7 @@ private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Mo
             }
         }
     }
+    if(compareDebt)ConsolidationDialog(plan){compareDebt=false}
     if(addDebt||editDebt!=null)DebtDialog(plan,editDebt,busy,{addDebt=false;editDebt=null}){d->
         save(Plan(plan.openingDate,plan.openingCents,plan.entries,plan.adjustments,plan.history,plan.debts.filterNot{it.id==d.id}+d))
         addDebt=false;editDebt=null

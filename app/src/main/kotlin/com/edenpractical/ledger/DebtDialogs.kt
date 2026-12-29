@@ -30,7 +30,7 @@ private fun debtCents(text:String):Long{
     require(text.trim().matches(Regex("\\d{1,8}(\\.\\d{1,2})?")))
     return BigDecimal(text.trim()).movePointRight(2).longValueExact().also{require(it in 0L..Ledger.MAX_CENTS)}
 }
-private fun DebtType.label()=when(this){
+internal fun DebtType.label()=when(this){
     DebtType.CREDIT_CARD->"Credit card";DebtType.VEHICLE->"Vehicle loan";DebtType.BNPL->"Buy now, pay later"
     DebtType.PERSONAL->"Personal loan";DebtType.MORTGAGE->"Mortgage";DebtType.STUDENT->"Student loan"
     DebtType.MEDICAL->"Medical debt";DebtType.OTHER->"Other"
@@ -40,7 +40,7 @@ private fun DebtType.defaultGroup()=when(this){
     DebtType.PERSONAL->"Personal loans";DebtType.MORTGAGE->"Mortgages";DebtType.STUDENT->"Student loans"
     DebtType.MEDICAL->"Medical debt";DebtType.OTHER->"Other debt"
 }
-internal fun LazyListScope.debtItems(plan:Plan,busy:Boolean,edit:(Debt)->Unit,delete:(Debt)->Unit){
+internal fun LazyListScope.debtItems(plan:Plan,busy:Boolean,edit:(Debt)->Unit,delete:(Debt)->Unit,compare:()->Unit){
     val totals=Ledger.debtTotals(plan.debts)
     item {
         Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.primaryContainer,contentColor=MaterialTheme.colorScheme.onPrimaryContainer)){
@@ -51,6 +51,7 @@ internal fun LazyListScope.debtItems(plan:Plan,busy:Boolean,edit:(Debt)->Unit,de
                 if(totals.activeCount>0)Text(if(totals.unknownMinimumCount==totals.activeCount)"Minimums not recorded" else "Known minimums: "+debtMoney(totals.knownMinimumCents)+(if(totals.unknownMinimumCount>0)" · ${totals.unknownMinimumCount} unknown" else ""),style=MaterialTheme.typography.bodyMedium)
             }
         }
+        OutlinedButton(onClick=compare,enabled=!busy&&totals.activeCount>0,modifier=Modifier.fillMaxWidth().padding(top=8.dp)){Text("Compare consolidation loan")}
         Text("Balances are snapshots, separate from scheduled bills. Minimums may have different frequencies.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(top=8.dp))
     }
     if(plan.debts.isEmpty())item{

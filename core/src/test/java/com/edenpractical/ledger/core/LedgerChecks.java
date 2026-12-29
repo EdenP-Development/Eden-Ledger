@@ -10,6 +10,7 @@ public final class LedgerChecks {
     static void eq(Object a,Object b){if(!Objects.equals(a,b))throw new AssertionError(a+" != "+b);}
     static void bad(Runnable r){try{r.run();}catch(IllegalArgumentException expected){return;}throw new AssertionError("Expected invalid input");}
     public static void run(){
+        ConsolidationChecks.run();
         Entry monthly=e("bill","2024-01-31",100,Direction.EXPENSE,Repeat.MONTHLY);
         eq(events(List.of(monthly),d("2024-02-01"),d("2024-04-30")).stream().map(x->x.date.toString()).toList(),List.of("2024-02-29","2024-03-31","2024-04-30"));
         eq(events(List.of(monthly),d("2025-02-01"),d("2025-02-28")).get(0).date,d("2025-02-28"));
