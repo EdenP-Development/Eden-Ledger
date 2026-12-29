@@ -11,6 +11,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -163,10 +165,12 @@ class VisualPreviewTest {
                 compose.onNodeWithText("Cancel").performClick()
                 assertEquals(5,store.read().value.entries.size)
                 compose.onNodeWithText("+ Expense").performClick()
-                compose.onNodeWithTag("quick-expense-name").performTextInput("Synthetic purchase")
-                compose.onNodeWithTag("quick-expense-amount").performTextInput("12.34")
+                compose.onNodeWithTag("quick-expense-name").performTextReplacement("Synthetic purchase")
+                compose.onNodeWithTag("quick-expense-name").assertTextContains("Synthetic purchase")
+                compose.onNodeWithTag("quick-expense-amount").performTextReplacement("12.34")
+                compose.onNodeWithTag("quick-expense-amount").assertTextContains("12.34")
                 compose.onNodeWithText("Record paid expense").performClick()
-                compose.waitUntil(8000){store.read().value.entries.size==6}
+                try{compose.waitUntil(8000){store.read().value.entries.size==6}}catch(e:Exception){runCatching{capture("expense-save-timeout.png")};throw e}
                 val recorded=store.read().value
                 val expense=recorded.entries.single{it.name=="Synthetic purchase"}
                 assertEquals(1234L,expense.cents)

@@ -6,15 +6,16 @@ import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
 
-/** One store owner per file; no cross-process locking or encryption. */
+/** Serialize AtomicFile access across activity/widget/backend instances in this process. No cross-process locking or encryption. */
 class AtomicRecordBackend(private val file: File) : RecordBackend {
     private val atomic = AtomicFile(file)
-    @Synchronized override fun read(maxBytes: Int): ByteArray? {
+    private companion object { val fileAccess = Any() }
+    override fun read(maxBytes: Int): ByteArray? = synchronized(fileAccess) {
         val input = try { atomic.openRead() } catch (e: FileNotFoundException) {
-            if (!file.exists() && !File(file.path + ".bak").exists() && !File(file.path + ".new").exists()) return null
+            if (!file.exists() && !File(file.path + ".bak").exists() && !File(file.path + ".new").exists()) return@synchronized null
             throw e
         }
-        return input.use {
+        input.use {
             val bytes = ByteArray(maxBytes + 1)
             var total = 0
             while (total < bytes.size) {
@@ -26,11 +27,11 @@ class AtomicRecordBackend(private val file: File) : RecordBackend {
             bytes.copyOf(total)
         }
     }
-    @Synchronized override fun replace(bytes: ByteArray) {
+    override fun replace(bytes: ByteArray) { synchronized(fileAccess) {
         val output = atomic.startWrite()
         try { output.write(bytes); atomic.finishWrite(output) }
         catch (e: Exception) { atomic.failWrite(output); throw e }
         // AtomicFile can log a rename/sync failure without throwing. Verify visible bytes.
         if (read(bytes.size)?.contentEquals(bytes) != true) throw IOException("Write readback mismatch")
-    }
+    } }
 }

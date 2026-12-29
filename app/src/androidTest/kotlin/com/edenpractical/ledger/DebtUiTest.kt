@@ -4,6 +4,7 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
@@ -62,11 +63,14 @@ class DebtUiTest{
                 compose.onNodeWithText("+ Debt").performClick()
                 compose.onNodeWithText("Add debt").assertIsDisplayed()
                 capture("add-debt.png")
-                compose.onNodeWithTag("debt-name").performTextInput("Synthetic new account")
-                compose.onNodeWithTag("debt-balance").performTextInput("500.00")
+                compose.onNodeWithTag("debt-name").performTextReplacement("Synthetic new account")
+                compose.onNodeWithTag("debt-name").assertTextContains("Synthetic new account")
+                compose.onNodeWithTag("debt-balance").performTextReplacement("500.00")
+                compose.onNodeWithTag("debt-balance").assertTextContains("500.00")
                 compose.onNodeWithTag("debt-group").performScrollTo().performTextReplacement("Consolidation candidates")
+                compose.onNodeWithTag("debt-group").assertTextContains("Consolidation candidates")
                 compose.onNodeWithText("Save debt").performClick()
-                compose.waitUntil(8000){store.read().value.debts.size==4}
+                try{compose.waitUntil(8000){store.read().value.debts.size==4}}catch(e:Exception){runCatching{capture("debt-save-timeout.png")};throw e}
                 val updated=store.read().value
                 val added=updated.debts.single{it.name=="Synthetic new account"}
                 assertEquals(50000L,added.balanceCents)
