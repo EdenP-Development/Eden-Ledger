@@ -44,6 +44,7 @@ public final class Ledger {
         public final boolean estimated;
         public final String paymentUrl, paymentAppPackage;
         public final int officialPaydayOffset; // days after expected deposit; weekly/biweekly only
+        public final Integer occurrenceLimit; // null = repeat indefinitely; otherwise count from first scheduled date
         public Entry(String id,String name,LocalDate date,long cents,Direction direction,Repeat repeat,boolean estimated) {
             this(id,name,date,cents,direction,repeat,estimated,null);
         }
@@ -54,6 +55,9 @@ public final class Ledger {
             this(id,name,date,cents,direction,repeat,estimated,paymentUrl,paymentAppPackage,0);
         }
         public Entry(String id,String name,LocalDate date,long cents,Direction direction,Repeat repeat,boolean estimated,String paymentUrl,String paymentAppPackage,int officialPaydayOffset) {
+            this(id,name,date,cents,direction,repeat,estimated,paymentUrl,paymentAppPackage,officialPaydayOffset,null);
+        }
+        public Entry(String id,String name,LocalDate date,long cents,Direction direction,Repeat repeat,boolean estimated,String paymentUrl,String paymentAppPackage,int officialPaydayOffset,Integer occurrenceLimit) {
             if(officialPaydayOffset<0||officialPaydayOffset>3||(officialPaydayOffset>0&&(direction!=Direction.INCOME||(repeat!=Repeat.WEEKLY&&repeat!=Repeat.BIWEEKLY)||!validDate(date)||!validDate(date.plusDays(officialPaydayOffset)))))
                 throw new IllegalArgumentException("Invalid early deposit offset");
             this.officialPaydayOffset=officialPaydayOffset;
@@ -63,7 +67,20 @@ public final class Ledger {
             this.paymentUrl=paymentLink(paymentUrl);
             this.paymentAppPackage=paymentApp(paymentAppPackage);
             if((this.paymentUrl!=null||this.paymentAppPackage!=null)&&direction!=Direction.EXPENSE)throw new IllegalArgumentException("Payment link belongs to a bill");
+            if(occurrenceLimit!=null&&(direction!=Direction.EXPENSE||repeat==Repeat.ONCE||occurrenceLimit<1||occurrenceLimit>600||
+                !validDate(scheduledDate(date,repeat,occurrenceLimit-1L))))throw new IllegalArgumentException("Invalid installment count");
+            this.occurrenceLimit=occurrenceLimit;
             this.id=id;this.name=name.trim();this.date=date;this.cents=cents;this.direction=direction;this.repeat=repeat;this.estimated=estimated;
+        }
+        public LocalDate finalScheduledDate(){return occurrenceLimit==null?null:scheduledDate(date,repeat,occurrenceLimit-1L);}
+    }
+    private static LocalDate scheduledDate(LocalDate first,Repeat repeat,long index){
+        switch(repeat){
+            case WEEKLY:return first.plusWeeks(index);
+            case BIWEEKLY:return first.plusWeeks(index*2);
+            case MONTHLY:return first.plusMonths(index);
+            case ANNUAL:return first.plusYears(index);
+            default:return first;
         }
     }
     public static final class Payment {
@@ -267,13 +284,14 @@ public final class Ledger {
             if(e.repeat==Repeat.WEEKLY||e.repeat==Repeat.BIWEEKLY){
                 long interval=e.repeat==Repeat.WEEKLY?7:14;
                 long days=ChronoUnit.DAYS.between(e.date,start);
-                LocalDate d=e.date.plusDays(((days+interval-1)/interval)*interval);
-                while(!d.isAfter(through)){result.add(new Event(e,d));d=d.plusDays(interval);}
+                long step=(days+interval-1)/interval;
+                LocalDate d=e.date.plusDays(step*interval);
+                while(!d.isAfter(through)&&(e.occurrenceLimit==null||step<e.occurrenceLimit)){result.add(new Event(e,d));d=d.plusDays(interval);step++;}
             }else{
                 long interval=e.repeat==Repeat.MONTHLY?1:12;
                 long offset=ChronoUnit.MONTHS.between(YearMonth.from(e.date),YearMonth.from(start));
                 long step=Math.max(0,offset/interval);
-                while(true){
+                while(e.occurrenceLimit==null||step<e.occurrenceLimit){
                     YearMonth month=YearMonth.from(e.date).plusMonths(step*interval);
                     LocalDate d=month.atDay(Math.min(e.date.getDayOfMonth(),month.lengthOfMonth()));
                     if(d.isAfter(through))break;

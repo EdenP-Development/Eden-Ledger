@@ -52,15 +52,21 @@ jobs:
           disable-animations: true
           script: |
             if [ "$LEDGER_UPGRADE_REHEARSAL" = "true" ]; then bash scripts/verify-install-over.sh upgrade-baseline/app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/app-debug.apk; fi
-            gradle --no-daemon :app:connectedDebugAndroidTest
+            adb shell rm -rf /data/local/tmp/eden-ledger-visual
+            adb shell mkdir -p /data/local/tmp/eden-ledger-visual
+            test_status=0
+            gradle --no-daemon :app:connectedDebugAndroidTest || test_status=$?
             mkdir -p qa/visual
-            adb pull /sdcard/Pictures/EdenLedger-VisualQA/. qa/visual/
+            pull_status=0
+            adb pull /data/local/tmp/eden-ledger-visual/. qa/visual/ || pull_status=$?
+            if [ "$test_status" -ne 0 ]; then exit "$test_status"; fi
+            exit "$pull_status"
       - name: Verify native PNG captures
         run: |
           python - <<'PY'
           from pathlib import Path
           import struct
-          for name in ('timeline.png','schedules.png','add-bill.png','compact-list.png','calendar.png','pay-periods.png','edit-occurrence.png','backups.png','restore-preview.png','utility-history.png','partial-payments.png','payment-shortcuts.png','payment-app-picker.png','report-options.png','report-preview.png','imported-payment-history.png','calendar-widget.png','summary-widgets.png','quick-actions-widget.png','quick-expense.png','debt-overview.png','add-debt.png'):
+          for name in ('timeline.png','schedules.png','add-bill.png','compact-list.png','calendar.png','pay-periods.png','edit-occurrence.png','backups.png','restore-preview.png','utility-history.png','partial-payments.png','payment-shortcuts.png','payment-app-picker.png','report-options.png','report-preview.png','imported-payment-history.png','calendar-widget.png','summary-widgets.png','quick-actions-widget.png','quick-expense.png','debt-overview.png','add-debt.png','finite-installment.png'):
               p=Path('qa/visual')/name
               data=p.read_bytes()
               print(name,'bytes',len(data),'header',data[:8].hex(),flush=True)
@@ -92,6 +98,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Eden-Ledger-visual-diagnostic
-          path: qa/visual/
+          path: |
+            qa/visual/
+            app/build/outputs/androidTest-results/connected/
+            app/build/reports/androidTests/connected/
           if-no-files-found: ignore
           retention-days: 3

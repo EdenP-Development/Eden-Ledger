@@ -183,6 +183,21 @@ public final class LedgerChecks {
         bad(()->new Plan(expenseDay,10000L,List.of(),List.of(),List.of(),List.of(card)));
         Debt sameLink=new Debt("other","Synthetic other",DebtType.OTHER,"Other",10,expenseDay,null,null,null,null,retain.id);
         bad(()->new Plan(expenseDay,10000L,List.of(retain),List.of(),List.of(),List.of(card,sameLink)));
+        Entry finite=new Entry("finite","Synthetic installments",d("2027-01-31"),10000,Direction.EXPENSE,Repeat.MONTHLY,true,null,null,0,3);
+        eq(finite.finalScheduledDate(),d("2027-03-31"));
+        eq(events(List.of(finite),d("2027-01-01"),d("2027-05-31")).stream().map(x->x.date.toString()).toList(),List.of("2027-01-31","2027-02-28","2027-03-31"));
+        Plan finitePlan=new Plan(d("2027-01-01"),100000L,List.of(finite));
+        eq(forecast(finitePlan,YearMonth.of(2027,4)).expenses,0L);
+        eq(forecast(finitePlan,YearMonth.of(2027,4)).opening,70000L);
+        Entry weeklyFinite=new Entry("weekly-finite","Synthetic weekly installment",d("2027-01-07"),1000,Direction.EXPENSE,Repeat.WEEKLY,false,null,null,0,2);
+        eq(events(List.of(weeklyFinite),d("2027-01-08"),d("2027-02-28")).size(),1);
+        Plan movedFinal=new Plan(d("2027-01-01"),100000L,List.of(finite),List.of(new Adjustment(finite.id,d("2027-03-31"),d("2027-04-01"),9000,false,true)));
+        eq(forecast(movedFinal,YearMonth.of(2027,4)).expenses,9000L);
+        eq(forecast(movedFinal,YearMonth.of(2027,5)).expenses,0L);
+        bad(()->new Plan(d("2027-01-01"),100000L,List.of(finite),List.of(new Adjustment(finite.id,d("2027-04-30"),d("2027-04-30"),10000,false,true))));
+        bad(()->new Entry("bad-limit","Bad",d("2027-01-07"),1000,Direction.INCOME,Repeat.WEEKLY,true,null,null,0,2));
+        bad(()->new Entry("bad-limit","Bad",d("2027-01-07"),1000,Direction.EXPENSE,Repeat.ONCE,true,null,null,0,2));
+        bad(()->new Entry("bad-limit","Bad",d("2100-12-01"),1000,Direction.EXPENSE,Repeat.MONTHLY,true,null,null,0,2));
         System.out.println("Ledger checks passed");
     }
     public static void main(String[] args){run();}

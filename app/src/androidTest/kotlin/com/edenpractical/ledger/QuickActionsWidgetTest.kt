@@ -1,9 +1,7 @@
 package com.edenpractical.ledger
 
-import android.content.ContentValues
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.provider.MediaStore
 import android.view.View
 import android.widget.TextView
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -53,16 +51,6 @@ class QuickActionsWidgetTest {
             rendered=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888).also{root.draw(Canvas(it))}
         }
         val bitmap=checkNotNull(rendered)
-        val resolver=context.contentResolver
-        val uri=checkNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,ContentValues().apply{
-            put(MediaStore.Images.Media.DISPLAY_NAME,"quick-actions-widget.png")
-            put(MediaStore.Images.Media.MIME_TYPE,"image/png")
-            put(MediaStore.Images.Media.RELATIVE_PATH,"Pictures/EdenLedger-VisualQA")
-            put(MediaStore.Images.Media.IS_PENDING,1)
-        }))
-        try{
-            checkNotNull(resolver.openOutputStream(uri)).use{check(bitmap.compress(Bitmap.CompressFormat.PNG,100,it))}
-            check(resolver.update(uri,ContentValues().apply{put(MediaStore.Images.Media.IS_PENDING,0)},null,null)==1)
-        }catch(error:Throwable){resolver.delete(uri,null,null);throw error}finally{bitmap.recycle()}
+        try{QaCapture.write(bitmap,"quick-actions-widget.png")}finally{bitmap.recycle()}
     }
 }

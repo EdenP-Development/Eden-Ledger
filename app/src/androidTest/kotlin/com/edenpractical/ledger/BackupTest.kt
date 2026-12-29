@@ -31,7 +31,7 @@ class BackupTest {
         assertTrue(decoded.adjustments.single().settled)
         assertNull(BackupCodec.decode(BackupCodec.encode(other)).openingCents)
         reject{BackupCodec.decode(text.take(text.length/2))}
-        reject{BackupCodec.decode(JSONObject(text).put("version",7).toString())}
+        reject{BackupCodec.decode(JSONObject(text).put("version",8).toString())}
         reject{BackupCodec.decode(JSONObject(text).put("format","eden-ledger-import").toString())}
         reject{BackupCodec.decode(JSONObject(text).apply{getJSONObject("plan").remove("adjustments")}.toString())}
         reject{BackupCodec.decode(JSONObject(text).apply{getJSONObject("plan").getJSONArray("adjustments").getJSONObject(0).put("entryId","orphan")}.toString())}
@@ -41,6 +41,7 @@ class BackupTest {
     @Test fun partialPaymentsAndLegacyBackups(){
         val legacy=JSONObject(BackupCodec.encode(initial)).apply{
             put("version",1)
+            getJSONObject("plan").getJSONArray("entries").getJSONObject(0).remove("occurrenceLimit")
             getJSONObject("plan").remove("debts");getJSONObject("plan").remove("history")
             val entries=getJSONObject("plan").getJSONArray("entries");for(i in 0 until entries.length())entries.getJSONObject(i).apply{remove("paymentUrl");remove("paymentAppPackage");remove("officialPaydayOffset")}
             getJSONObject("plan").getJSONArray("adjustments").getJSONObject(0).remove("payments")
@@ -67,6 +68,7 @@ class BackupTest {
         assertEquals(linked.paymentAppPackage,restored.entries.single().paymentAppPackage)
         val v2=JSONObject(BackupCodec.encode(plan)).apply{
             put("version",2)
+            getJSONObject("plan").getJSONArray("entries").getJSONObject(0).remove("occurrenceLimit")
             getJSONObject("plan").remove("debts");getJSONObject("plan").remove("history")
             getJSONObject("plan").getJSONArray("entries").getJSONObject(0).apply{remove("paymentUrl");remove("paymentAppPackage");remove("officialPaydayOffset")}
         }
@@ -80,7 +82,7 @@ class BackupTest {
         val plan=Plan(day,20000L,listOf(sample),emptyList(),listOf(past))
         val encoded=BackupCodec.encode(plan)
         assertEquals(2500L,BackupCodec.decode(encoded).history.single().cents)
-        val legacy=JSONObject(BackupCodec.encode(initial)).apply{put("version",3);getJSONObject("plan").remove("debts");getJSONObject("plan").remove("history");getJSONObject("plan").getJSONArray("entries").getJSONObject(0).remove("officialPaydayOffset")}
+        val legacy=JSONObject(BackupCodec.encode(initial)).apply{put("version",3);getJSONObject("plan").getJSONArray("entries").getJSONObject(0).remove("occurrenceLimit");getJSONObject("plan").remove("debts");getJSONObject("plan").remove("history");getJSONObject("plan").getJSONArray("entries").getJSONObject(0).remove("officialPaydayOffset")}
         assertTrue(BackupCodec.decode(legacy.toString()).history.isEmpty())
         reject{BackupCodec.decode(JSONObject(encoded).apply{getJSONObject("plan").remove("history")}.toString())}
         reject{BackupCodec.decode(JSONObject(encoded).apply{getJSONObject("plan").getJSONArray("history").getJSONObject(0).put("entryId","unknown")}.toString())}
@@ -90,7 +92,7 @@ class BackupTest {
         val plan=Plan(day,20000L,listOf(pay))
         val encoded=BackupCodec.encode(plan)
         assertEquals(1,BackupCodec.decode(encoded).entries.single().officialPaydayOffset)
-        val older=JSONObject(encoded).apply{put("version",4);getJSONObject("plan").remove("debts");getJSONObject("plan").getJSONArray("entries").getJSONObject(0).remove("officialPaydayOffset")}
+        val older=JSONObject(encoded).apply{put("version",4);getJSONObject("plan").getJSONArray("entries").getJSONObject(0).remove("occurrenceLimit");getJSONObject("plan").remove("debts");getJSONObject("plan").getJSONArray("entries").getJSONObject(0).remove("officialPaydayOffset")}
         assertEquals(0,BackupCodec.decode(older.toString()).entries.single().officialPaydayOffset)
         reject{BackupCodec.decode(JSONObject(encoded).apply{getJSONObject("plan").getJSONArray("entries").getJSONObject(0).put("officialPaydayOffset",4)}.toString())}
     }
@@ -101,7 +103,7 @@ class BackupTest {
         val round=BackupCodec.decode(encoded)
         assertEquals(PlanCodec.encode(plan),PlanCodec.encode(round))
         assertEquals(sample.id,round.debts.single().linkedEntryId)
-        val old=JSONObject(encoded).apply{put("version",5);getJSONObject("plan").remove("debts")}
+        val old=JSONObject(encoded).apply{put("version",5);getJSONObject("plan").getJSONArray("entries").getJSONObject(0).remove("occurrenceLimit");getJSONObject("plan").remove("debts")}
         assertTrue(BackupCodec.decode(old.toString()).debts.isEmpty())
         reject{BackupCodec.decode(JSONObject(encoded).apply{getJSONObject("plan").remove("debts")}.toString())}
         reject{BackupCodec.decode(JSONObject(encoded).apply{getJSONObject("plan").getJSONArray("debts").getJSONObject(0).put("linkedEntryId","missing")}.toString())}
@@ -115,6 +117,15 @@ class BackupTest {
             assertEquals(WriteStatus.OK,restorePlan(dir,previousPlan(dir).value))
             assertEquals(PlanCodec.encode(plan),PlanCodec.encode(planStore(dir).read().value))
         }finally{dir.deleteRecursively()}
+    }
+    @Test fun finiteInstallmentBackupAndLegacy(){
+        val bill=Entry("finite","Synthetic installment",day,12000L,Direction.EXPENSE,Repeat.MONTHLY,false,null,null,0,3)
+        val plan=Plan(day,20000L,listOf(bill))
+        val encoded=BackupCodec.encode(plan)
+        assertEquals(3,BackupCodec.decode(encoded).entries.single().occurrenceLimit)
+        val legacy=JSONObject(encoded).apply{put("version",6);getJSONObject("plan").getJSONArray("entries").getJSONObject(0).remove("occurrenceLimit")}
+        assertNull(BackupCodec.decode(legacy.toString()).entries.single().occurrenceLimit)
+        reject{BackupCodec.decode(JSONObject(encoded).apply{getJSONObject("plan").getJSONArray("entries").getJSONObject(0).put("occurrenceLimit",0)}.toString())}
     }
     @Test fun restoreAndUndoPreserveRecords(){
         val dir=File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir,UUID.randomUUID().toString())

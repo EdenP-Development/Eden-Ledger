@@ -1,7 +1,5 @@
 package com.edenpractical.ledger
 
-import android.content.ContentValues
-import android.provider.MediaStore
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -81,14 +79,6 @@ class DebtUiTest{
         automation.takeScreenshot()?.recycle()
         Thread.sleep(250)
         val bitmap=checkNotNull(automation.takeScreenshot())
-        val resolver=test.targetContext.contentResolver
-        val uri=checkNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,ContentValues().apply{
-            put(MediaStore.Images.Media.DISPLAY_NAME,name);put(MediaStore.Images.Media.MIME_TYPE,"image/png")
-            put(MediaStore.Images.Media.RELATIVE_PATH,"Pictures/EdenLedger-VisualQA");put(MediaStore.Images.Media.IS_PENDING,1)
-        }))
-        try{
-            checkNotNull(resolver.openOutputStream(uri)).use{check(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it))}
-            check(resolver.update(uri,ContentValues().apply{put(MediaStore.Images.Media.IS_PENDING,0)},null,null)==1)
-        }catch(error:Throwable){resolver.delete(uri,null,null);throw error}finally{bitmap.recycle()}
+        try{QaCapture.write(bitmap,name)}finally{bitmap.recycle()}
     }
 }

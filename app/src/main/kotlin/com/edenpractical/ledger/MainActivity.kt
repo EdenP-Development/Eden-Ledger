@@ -591,6 +591,7 @@ private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Mo
                                 Text((if(e.direction==Direction.INCOME)"+" else "−")+money(e.cents),style=MaterialTheme.typography.titleMedium)
                             }
                             Text(e.date.toString()+" · "+e.repeat.label()+(if(e.estimated)" · Estimate" else ""),style=MaterialTheme.typography.bodySmall)
+                            if(e.occurrenceLimit!=null)Text("${e.occurrenceLimit} scheduled payments · Last "+e.finalScheduledDate().format(dateFormat),style=MaterialTheme.typography.bodySmall)
                             if(e.officialPaydayOffset>0)Text("Expected "+e.date.dayOfWeek.name.lowercase()+" · Official "+e.date.plusDays(e.officialPaydayOffset.toLong()).dayOfWeek.name.lowercase(),style=MaterialTheme.typography.bodySmall)
                             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
                                 if(e.direction==Direction.EXPENSE)TextButton(onClick={history=e},enabled=!busy,
@@ -627,6 +628,7 @@ private fun LedgerScreen(plan: Plan, busy: Boolean, status: String, modifier: Mo
     val old=edit
     if(kind!=null||old!=null) EntryDialog(old,kind ?: old!!.direction,if(month==YearMonth.now())LocalDate.now() else month.atDay(1),{add=null;edit=null}){e->
         require(old==null || plan.adjustments.none{it.entryId==old.id} || (old.date==e.date && old.repeat==e.repeat)) { "Reset individual adjustments before changing the schedule date or recurrence." }
+        require(plan.adjustments.filter{it.entryId==e.id}.all{Ledger.events(listOf(e),it.originalDate,it.originalDate).isNotEmpty()}){"Reset individual adjustments before removing their scheduled dates."}
         save(Plan(plan.openingDate,plan.openingCents,plan.entries.filterNot{it.id==e.id}+e,plan.adjustments,plan.history,plan.debts))
         add=null;edit=null
     }
@@ -782,6 +784,7 @@ private fun occurrenceStatus(event:Event)=when {
     var amount by remember{mutableStateOf(amountText(old?.cents))}
     var date by remember{mutableStateOf((old?.date ?: defaultDate).toString())}
     var repeat by remember{mutableStateOf(old?.repeat ?: Repeat.ONCE)}
+    var installmentLimit by remember{mutableStateOf(old?.occurrenceLimit?.toString()?:"")}
     var paydayOffset by remember{mutableStateOf(old?.officialPaydayOffset ?: 0)}
     var paydayMenu by remember{mutableStateOf(false)}
     var estimated by remember{mutableStateOf(old?.estimated ?: true)}
@@ -791,14 +794,18 @@ private fun occurrenceStatus(event:Event)=when {
         text={
             Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
                 if(old!=null && old.repeat!=Repeat.ONCE) Text("Editing changes the entire projected schedule.")
-                OutlinedTextField(name,{name=it},label={Text("Name")},singleLine=true)
-                OutlinedTextField(amount,{amount=it},label={Text("Amount ($)")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
+                OutlinedTextField(name,{name=it},modifier=Modifier.testTag("schedule-name"),label={Text("Name")},singleLine=true)
+                OutlinedTextField(amount,{amount=it},modifier=Modifier.testTag("schedule-amount"),label={Text("Amount ($)")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
                 OutlinedTextField(date,{date=it},label={Text(if(direction==Direction.INCOME)"Expected deposit (YYYY-MM-DD)" else "Date (YYYY-MM-DD)")},singleLine=true)
                 Box {
                     OutlinedButton(onClick={menu=true}){Text("Repeats: "+repeat.label())}
                     DropdownMenu(expanded=menu,onDismissRequest={menu=false}){
-                        Repeat.values().forEach { v->DropdownMenuItem(text={Text(v.label())},onClick={repeat=v;if(v!=Repeat.WEEKLY&&v!=Repeat.BIWEEKLY)paydayOffset=0;menu=false}) }
+                        Repeat.values().forEach { v->DropdownMenuItem(text={Text(v.label())},onClick={repeat=v;if(v==Repeat.ONCE)installmentLimit="";if(v!=Repeat.WEEKLY&&v!=Repeat.BIWEEKLY)paydayOffset=0;menu=false}) }
                     }
+                }
+                if(direction==Direction.EXPENSE&&repeat!=Repeat.ONCE){
+                    OutlinedTextField(installmentLimit,{installmentLimit=it},modifier=Modifier.testTag("installment-limit"),label={Text("Number of payments (optional)")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number))
+                    Text("Count from the first scheduled date. Leave blank to repeat indefinitely.",style=MaterialTheme.typography.bodySmall)
                 }
                 if(direction==Direction.INCOME&&(repeat==Repeat.WEEKLY||repeat==Repeat.BIWEEKLY)){
                     Box{
@@ -826,8 +833,8 @@ private fun occurrenceStatus(event:Event)=when {
             }
         },
         confirmButton={TextButton(onClick={
-            try{submit(Entry(old?.id ?: UUID.randomUUID().toString(),name,LocalDate.parse(date),parseCents(amount,false),direction,repeat,estimated,paymentUrl,paymentApp,paydayOffset))}
-            catch(ex:Exception){error=if((ex.message?.startsWith("Reset individual")==true||ex.message?.startsWith("Historical payment")==true)) ex.message.orEmpty() else "Enter a valid name, date, positive amount and optional payment shortcuts."}
+            try{submit(Entry(old?.id ?: UUID.randomUUID().toString(),name,LocalDate.parse(date),parseCents(amount,false),direction,repeat,estimated,paymentUrl,paymentApp,paydayOffset,installmentLimit.trim().takeIf{it.isNotEmpty()}?.toInt()))}
+            catch(ex:Exception){error=if((ex.message?.startsWith("Reset individual")==true||ex.message?.startsWith("Historical payment")==true)) ex.message.orEmpty() else "Enter a valid name, date, amount, payment count (1–600) and optional shortcuts."}
         }){Text("Save")}},
         dismissButton={TextButton(onClick=close){Text("Cancel")}})
     if(chooseApp)PaymentAppPicker({chooseApp=false}){pkg->paymentApp=pkg;chooseApp=false}
@@ -868,6 +875,7 @@ private fun ImportReviewDialog(preview:ImportPreview,close:()->Unit,submit:(List
                             Text(row.label,style=MaterialTheme.typography.titleSmall)
                             Text(if(entry!=null) "${entry.direction.name.lowercase()} · ${money(entry.cents)} · ${entry.date} · ${entry.repeat.label()}"+(if(entry.estimated)" · Estimate" else "") else row.reason.orEmpty(),
                                 style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                            if(entry!=null&&entry.occurrenceLimit!=null)Text("${entry.occurrenceLimit} scheduled payments · Last "+entry.finalScheduledDate(),style=MaterialTheme.typography.bodySmall)
                             if(entry!=null&&entry.officialPaydayOffset>0)Text("Official payday "+entry.officialPaydayOffset+" day(s) after expected deposit",style=MaterialTheme.typography.bodySmall)
                             entry?.paymentUrl?.let{ Text("Payment website: "+it,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant) }
                             entry?.paymentAppPackage?.let{ Text("Payment app: "+it,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant) }

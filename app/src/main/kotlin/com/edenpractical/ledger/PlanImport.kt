@@ -65,7 +65,10 @@ internal fun previewImport(text:String,plan:Plan):ImportPreview {
                 val rawOffset=valAt(o,"officialPaydayOffset")
                 require(rawOffset==null||((rawOffset is Int||rawOffset is Long)&&(rawOffset as Number).toLong() in 0L..3L))
                 val offset=(rawOffset as? Number)?.toInt() ?: 0
-                val e=Entry(id,name,LocalDate.parse(date),(amount as Number).toLong(),direction,repeat,estimated,rawLink as String?,rawApp as String?,offset)
+                val rawLimit=valAt(o,"occurrenceLimit")
+                require(rawLimit==null||((rawLimit is Int||rawLimit is Long)&&(rawLimit as Number).toLong() in 1L..600L))
+                val limit=(rawLimit as? Number)?.toInt()
+                val e=Entry(id,name,LocalDate.parse(date),(amount as Number).toLong(),direction,repeat,estimated,rawLink as String?,rawApp as String?,offset,limit)
                 if(key(e) in seenKeys) ImportRow(label,null,"Possible duplicate schedule; existing entry unchanged")
                 else if(remaining<=0) ImportRow(label,null,"Plan entry limit reached")
                 else {

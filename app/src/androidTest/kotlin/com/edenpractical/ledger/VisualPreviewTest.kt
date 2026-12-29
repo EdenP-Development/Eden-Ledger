@@ -1,15 +1,14 @@
 package com.edenpractical.ledger
 
 import android.graphics.Bitmap
-import android.content.ContentValues
 import android.os.Build
-import android.provider.MediaStore
 import androidx.test.filters.SdkSuppress
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performScrollTo
@@ -174,6 +173,21 @@ class VisualPreviewTest {
                 assertEquals(Repeat.ONCE,expense.repeat)
                 assertTrue(recorded.adjustments.single{it.entryId==expense.id}.settled)
                 assertEquals(1234L,recorded.adjustments.single{it.entryId==expense.id}.cents)
+                compose.waitUntil(8000){try{compose.onNodeWithText("+ Bill").assertIsEnabled();true}catch(_:AssertionError){false}catch(_:IllegalStateException){false}}
+                compose.onNodeWithText("+ Bill").performClick()
+                compose.onNodeWithText("Repeats: Once").performScrollTo().performClick()
+                compose.onNodeWithText("Monthly").performClick()
+                compose.onNodeWithTag("installment-limit").performScrollTo().assertIsDisplayed()
+                capture("finite-installment.png")
+                compose.onNodeWithTag("schedule-name").performScrollTo().performTextInput("Synthetic finite bill")
+                compose.onNodeWithTag("schedule-amount").performScrollTo().performTextInput("25.00")
+                compose.onNodeWithTag("installment-limit").performScrollTo().performTextInput("3")
+                compose.onNodeWithText("Save").performClick()
+                compose.waitUntil(8000){store.read().value.entries.size==7}
+                val finite=store.read().value.entries.single{it.name=="Synthetic finite bill"}
+                assertEquals(3,finite.occurrenceLimit)
+                assertEquals(finite.date.plusMonths(2),finite.finalScheduledDate())
+                assertTrue(Ledger.events(listOf(finite),finite.finalScheduledDate().plusDays(1),finite.finalScheduledDate().plusMonths(2)).isEmpty())
             }
         } finally {
             // Only the fixture created by this test, after first confirming no record existed.
@@ -193,26 +207,9 @@ class VisualPreviewTest {
         automation.takeScreenshot()?.recycle()
         Thread.sleep(250)
         val bitmap=automation.takeScreenshot() ?: error("No native screenshot")
-        val resolver=instrumentation.targetContext.contentResolver
-        try {
+        try{
             assertTrue(bitmap.width>=400 && bitmap.height>=600)
-            val uri=checkNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,ContentValues().apply {
-                put(MediaStore.Images.Media.DISPLAY_NAME,name)
-                put(MediaStore.Images.Media.MIME_TYPE,"image/png")
-                put(MediaStore.Images.Media.RELATIVE_PATH,"Pictures/EdenLedger-VisualQA")
-                put(MediaStore.Images.Media.IS_PENDING,1)
-            }))
-            try {
-                checkNotNull(resolver.openOutputStream(uri)).use {
-                    check(bitmap.compress(Bitmap.CompressFormat.PNG,100,it))
-                }
-                check(resolver.update(uri,ContentValues().apply {
-                    put(MediaStore.Images.Media.IS_PENDING,0)
-                },null,null)==1)
-            } catch(error:Throwable){
-                resolver.delete(uri,null,null)
-                throw error
-            }
-        } finally {bitmap.recycle()}
+            QaCapture.write(bitmap,name)
+        }finally{bitmap.recycle()}
     }
 }

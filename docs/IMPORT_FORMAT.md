@@ -48,3 +48,8 @@ Review each row, select the confirmed payments and save. The app does not verify
 ## Weekly and biweekly early deposits
 
 Starter imports may optionally specify integer `officialPaydayOffset` (0–3, default 0) for WEEKLY or BIWEEKLY INCOME only. The schedule's `date` is still the expected first deposit, not the official employer payday. A value of 1 displays a separate official date one day later; it does not generate another income transaction. Never assume early funds are guaranteed; change the specific occurrence if payment is delayed. Other frequencies or expenses must use 0. The calendar uses an O marker for the official date even when an actual deposit is moved. There is no automatic holiday calendar or conservative alternate forecast in this version.
+
+
+## Finite recurring bills
+
+An expense with WEEKLY, BIWEEKLY, MONTHLY or ANNUAL repeat may include optional integer `occurrenceLimit` from 1 to 600. This is the total number of scheduled payments starting with the supplied first date, not a remaining balance or a count that automatically decrements when paid. Null or omission means indefinite recurrence. Final scheduled date must be within the supported date range. Occurrence edits may move actual payment dates; shortening cannot remove a recorded adjustment. Debt-account installment count is separately entered and not inferred or synchronized automatically.
