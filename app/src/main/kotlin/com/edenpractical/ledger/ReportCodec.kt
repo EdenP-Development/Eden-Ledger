@@ -22,9 +22,9 @@ internal object ReportCodec {
         return ReportDocument("Eden-Ledger-Report-"+snapshot.first+"-to-"+snapshot.last+"."+format.extension,content,format)
     }
     private fun json(s:FinancialReport.Snapshot):String=JSONObject().apply{
-        put("format","eden-ledger-financial-report");put("version",1);put("currency","USD")
+        put("format","eden-ledger-financial-report");put("version",2);put("currency","USD")
         put("generatedDate",s.generated.toString());put("from",s.first.atDay(1).toString());put("through",s.last.atEndOfMonth().toString())
-        put("billDetailsIncluded",s.includeDetails);put("limitations",DISCLAIMER)
+        put("billDetailsIncluded",s.includeDetails);put("debtSummaryIncluded",s.debt!=null);put("limitations",DISCLAIMER)
         put("months",JSONArray().apply{s.months.forEach{m->put(JSONObject().apply{
             put("month",m.month.toString())
             put("recordedIncomeCents",actual(m.recordedIncome,m.recordedIncomeCount)?:JSONObject.NULL)
@@ -38,15 +38,53 @@ internal object ReportCodec {
             put("projectedLowestCents",m.projectedLowest?:JSONObject.NULL)
             put("projectedShortfallDate",m.projectedShortfall?.toString()?:JSONObject.NULL)
         })}})
+        s.debt?.let{d->put("debtSnapshot",JSONObject().apply{
+            put("scope","Entered debt balances as of their individual dates; separate from report period and cash flow")
+            put("accountCount",d.accountCount);put("activeCount",d.totals.activeCount)
+            put("outstandingBalanceCents",if(d.accountCount==0)JSONObject.NULL else d.totals.balanceCents)
+            put("knownMinimumCents",if(d.totals.activeCount-d.totals.unknownMinimumCount==0)JSONObject.NULL else d.totals.knownMinimumCents)
+            put("unknownMinimumCount",d.totals.unknownMinimumCount)
+            put("oldestBalanceDate",d.oldestBalanceDate?.toString()?:JSONObject.NULL);put("newestBalanceDate",d.newestBalanceDate?.toString()?:JSONObject.NULL)
+            put("minimaNote","Amounts may have different frequencies; not a monthly total.")
+            put("accountDetailsIncluded",d.includeDetails)
+            put("types",JSONArray().apply{d.types.forEach{g->put(debtGroup(g))}})
+            if(d.includeDetails){
+                put("groups",JSONArray().apply{d.groups.forEach{g->put(debtGroup(g))}})
+                put("accounts",JSONArray().apply{d.details.forEach{a->put(JSONObject().apply{
+                    put("name",safe(a.name));put("group",safe(a.group));put("type",a.type.name)
+                    put("balanceCents",a.balanceCents);put("balanceDate",a.balanceDate.toString())
+                    put("minimumCents",a.minimumCents?:JSONObject.NULL);put("aprBps",a.aprBps?:JSONObject.NULL)
+                    put("remainingInstallments",a.remainingInstallments?:JSONObject.NULL);put("nextDue",a.nextDue?.toString()?:JSONObject.NULL)
+                })}})
+            }
+        })}
         if(s.includeDetails)put("billDetails",JSONArray().apply{s.details.forEach{d->put(JSONObject().apply{
             put("name",safe(d.name));put("date",d.date.toString());put("direction",d.direction.name);put("amountCents",d.cents)
             put("status",if(d.recorded)"RECORDED" else "PLANNED");put("estimated",d.estimated);put("kind",d.kind)
         })}})
     }.toString(2)
+    private fun debtGroup(g:FinancialReport.DebtGroup)=JSONObject().apply{
+        put("label",safe(g.label));put("outstandingBalanceCents",g.totals.balanceCents);put("activeCount",g.totals.activeCount)
+        put("knownMinimumCents",if(g.totals.activeCount-g.totals.unknownMinimumCount==0)JSONObject.NULL else g.totals.knownMinimumCents)
+        put("unknownMinimumCount",g.totals.unknownMinimumCount)
+    }
     private fun plain(s:FinancialReport.Snapshot)=buildString{
         appendLine("Eden Ledger — Financial report (USD)")
         appendLine("Generated: "+s.generated);appendLine("Period: "+s.first.atDay(1)+" to "+s.last.atEndOfMonth())
         appendLine(DISCLAIMER);appendLine()
+        s.debt?.let{d->
+            appendLine("Debt snapshot (entered balances; separate from report period and cash flow)")
+            appendLine("Accounts recorded: "+d.accountCount+"; active: "+d.totals.activeCount)
+            appendLine("Outstanding balance: "+amount(if(d.accountCount==0)null else d.totals.balanceCents))
+            appendLine("Balance dates: "+(d.oldestBalanceDate?.toString()?:"Not recorded")+" through "+(d.newestBalanceDate?.toString()?:"Not recorded"))
+            appendLine("Known minimums: "+amount(if(d.totals.activeCount-d.totals.unknownMinimumCount==0)null else d.totals.knownMinimumCents)+"; unknown: "+d.totals.unknownMinimumCount+". Minimums may have different frequencies; not monthly total.")
+            d.types.forEach{g->appendLine("Type: "+safe(g.label)+" | "+amount(g.totals.balanceCents))}
+            if(d.includeDetails){
+                d.groups.forEach{g->appendLine("Group: "+safe(g.label)+" | "+amount(g.totals.balanceCents))}
+                d.details.forEach{a->appendLine(safe(a.name)+" | "+safe(a.group)+" | "+a.type.name+" | "+amount(a.balanceCents)+" as of "+a.balanceDate+" | minimum "+amount(a.minimumCents)+" | APR "+(a.aprBps?.let{BigDecimal.valueOf(it.toLong(),2).toPlainString()+"%"}?:"Not recorded")+" | installments "+(a.remainingInstallments?.toString()?:"Not recorded")+" | next due "+(a.nextDue?.toString()?:"Not recorded"))}
+            }else appendLine("Debt account and custom group names omitted.")
+            appendLine()
+        }?:appendLine("Debt snapshot omitted.").also{appendLine()}
         s.months.forEach{m->
             appendLine(m.month.toString())
             appendLine("Recorded income: "+amount(actual(m.recordedIncome,m.recordedIncomeCount))+" ("+m.recordedIncomeCount+" events)")

@@ -116,11 +116,11 @@ class MainActivity : ComponentActivity() {
     private var pendingReport:ReportDocument?=null
     private val createReportJson=registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri->writeReport(uri,ReportFormat.JSON)}
     private val createReportText=registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")){uri->writeReport(uri,ReportFormat.TEXT)}
-    private fun prepareReport(data:Plan,first:YearMonth,last:YearMonth,details:Boolean){
+    private fun prepareReport(data:Plan,first:YearMonth,last:YearMonth,details:Boolean,debt:Boolean,debtDetails:Boolean){
         if(busy||!writable)return
         busy=true;status="Preparing report…"
         StorageQueue.worker.execute{
-            val result=runCatching{FinancialReport.build(data,first,last,LocalDate.now(),details)}.getOrNull()
+            val result=runCatching{FinancialReport.build(data,first,last,LocalDate.now(),details,debt,debtDetails)}.getOrNull()
             runOnUiThread{if(!isDestroyed){
                 busy=false;status="Stored on this device"
                 reportPreview=result
@@ -255,7 +255,7 @@ class MainActivity : ComponentActivity() {
                             {chooseImport.launch(arrayOf("application/json","text/plain","application/octet-stream"))},
                             {backupMenu=true}, {selectedMonth->reportMonth=selectedMonth}, {chooseHistoryImport.launch(arrayOf("application/json","text/plain","application/octet-stream"))},calendarRequest,quickRequest,{widgetSettings=WidgetPrivacy.read(applicationContext)})
                         widgetSettings?.let{value->WidgetOptionsDialog(value,{widgetSettings=null},{updateWidgetPrivacy(it)})}
-                        reportMonth?.let{initial->ReportOptionsDialog(initial,{reportMonth=null}){first,last,details->reportMonth=null;prepareReport(data,first,last,details)}}
+                        reportMonth?.let{initial->ReportOptionsDialog(initial,{reportMonth=null}){first,last,details,debt,debtDetails->reportMonth=null;prepareReport(data,first,last,details,debt,debtDetails)}}
                         reportPreview?.let{snapshot->ReportPreviewDialog(snapshot,busy,{reportPreview=null}){format->exportReport(snapshot,format)}}
                         if(backupMenu) BackupMenu({backupMenu=false},
                             {backupMenu=false;createBackup.launch("Eden-Ledger-"+LocalDate.now()+".json")},

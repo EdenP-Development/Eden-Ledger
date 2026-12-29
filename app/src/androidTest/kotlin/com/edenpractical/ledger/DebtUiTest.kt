@@ -65,6 +65,16 @@ class DebtUiTest{
                 val after=Ledger.forecast(updated,YearMonth.from(today))
                 assertEquals(before.expenses,after.expenses)
                 assertEquals(before.closing,after.closing)
+                compose.waitUntil(8000){try{compose.onNodeWithText("Schedules").fetchSemanticsNode();true}catch(_:AssertionError){false}catch(_:IllegalStateException){false}}
+                compose.onNodeWithText("Schedules").performClick()
+                compose.onNodeWithText("Financial report").performScrollTo().performClick()
+                compose.onNodeWithTag("report-debt-summary").performScrollTo().performClick()
+                compose.onNodeWithTag("report-debt-details").performScrollTo().performClick()
+                compose.onNodeWithText("Preview report").performClick()
+                compose.waitUntil(8000){try{compose.onNodeWithText("Review financial report").fetchSemanticsNode();true}catch(_:AssertionError){false}catch(_:IllegalStateException){false}}
+                compose.onNodeWithText("Review financial report").assertIsDisplayed()
+                capture("debt-report-preview.png")
+                compose.onNodeWithText("Close").performClick()
             }
         }finally{
             record.delete();File(files,"ledger.record.bak").delete();File(files,"ledger.record.new").delete()

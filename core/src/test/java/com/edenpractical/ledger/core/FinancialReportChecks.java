@@ -29,6 +29,18 @@ public class FinancialReportChecks {
         eq(empty.recordedExpenseCount,0);eq(empty.projectedClosing,null);
         bad(()->FinancialReport.build(plan,YearMonth.of(2026,1),YearMonth.of(2027,1),d("2027-01-08"),false));
         bad(()->FinancialReport.build(plan,YearMonth.of(2027,2),YearMonth.of(2027,1),d("2027-01-08"),false));
+        Debt card=new Debt("private-debt","Fictional card",DebtType.CREDIT_CARD,"Private group",100000,d("2027-01-08"),2500L,2499,null,null,bill.id);
+        Debt installment=new Debt("private-installment","Fictional installment",DebtType.BNPL,"Other group",30000,d("2027-01-06"),null,0,3,d("2027-01-20"),null);
+        Plan debts=new Plan(plan.openingDate,plan.openingCents,plan.entries,plan.adjustments,plan.history,List.of(card,installment));
+        eq(FinancialReport.build(debts,YearMonth.of(2027,1),YearMonth.of(2027,1),d("2027-01-08"),false).debt,null);
+        FinancialReport.Snapshot debtSummary=FinancialReport.build(debts,YearMonth.of(2027,1),YearMonth.of(2027,1),d("2027-01-08"),false,true,false);
+        eq(debtSummary.debt.totals.balanceCents,130000L);eq(debtSummary.debt.totals.knownMinimumCents,2500L);eq(debtSummary.debt.totals.unknownMinimumCount,1);
+        eq(debtSummary.debt.details.size(),0);eq(debtSummary.debt.groups.size(),0);eq(debtSummary.debt.types.size(),2);
+        eq(debtSummary.debt.oldestBalanceDate,d("2027-01-06"));eq(debtSummary.debt.newestBalanceDate,d("2027-01-08"));
+        eq(debtSummary.months.get(0).plannedExpenses,jan.plannedExpenses);
+        FinancialReport.Snapshot debtDetail=FinancialReport.build(debts,YearMonth.of(2027,1),YearMonth.of(2027,1),d("2027-01-08"),false,true,true);
+        eq(debtDetail.debt.details.size(),2);eq(debtDetail.debt.groups.size(),2);
+        bad(()->FinancialReport.build(debts,YearMonth.of(2027,1),YearMonth.of(2027,1),d("2027-01-08"),false,false,true));
         System.out.println("Financial report checks passed");
     }
 }

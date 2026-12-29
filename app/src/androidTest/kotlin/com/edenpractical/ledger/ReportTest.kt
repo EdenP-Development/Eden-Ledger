@@ -12,6 +12,31 @@ import java.time.YearMonth
 
 @RunWith(AndroidJUnit4::class)
 class ReportTest{
+    @Test fun debtDisclosureIsExplicit(){
+        val day=LocalDate.parse("2027-01-07")
+        val bill=Entry("private-link","Fictional payment",day,2500L,Direction.EXPENSE,Repeat.MONTHLY,false,"https://example.com/pay")
+        val debt=Debt("private-debt-id","Private fictional debt",DebtType.CREDIT_CARD,"Private group name",100000L,day,2500L,1999,null,day,bill.id)
+        val plan=Plan(day,10000L,listOf(bill),emptyList(),emptyList(),listOf(debt))
+        val month=YearMonth.from(day)
+        val omitted=JSONObject(ReportCodec.document(FinancialReport.build(plan,month,month,day,false),ReportFormat.JSON).content)
+        assertFalse(omitted.getBoolean("debtSummaryIncluded"));assertFalse(omitted.has("debtSnapshot"))
+        val summary=FinancialReport.build(plan,month,month,day,false,true,false)
+        val summaryJson=ReportCodec.document(summary,ReportFormat.JSON).content
+        val summaryText=ReportCodec.document(summary,ReportFormat.TEXT).content
+        for(value in listOf("Private fictional debt","Private group name","private-debt-id","private-link","https://example.com/pay")){
+            assertFalse(summaryJson.contains(value));assertFalse(summaryText.contains(value))
+        }
+        val root=JSONObject(summaryJson);assertEquals(2,root.getInt("version"))
+        val snapshot=root.getJSONObject("debtSnapshot");assertEquals(100000L,snapshot.getLong("outstandingBalanceCents"))
+        assertFalse(snapshot.has("accounts"));assertFalse(snapshot.has("groups"))
+        val details=FinancialReport.build(plan,month,month,day,false,true,true)
+        val json=ReportCodec.document(details,ReportFormat.JSON).content
+        val text=ReportCodec.document(details,ReportFormat.TEXT).content
+        assertTrue(json.contains("Private fictional debt"));assertTrue(text.contains("Private group name"))
+        for(value in listOf("private-debt-id","private-link","https://example.com/pay")){assertFalse(json.contains(value));assertFalse(text.contains(value))}
+        assertEquals(1999,JSONObject(json).getJSONObject("debtSnapshot").getJSONArray("accounts").getJSONObject(0).getInt("aprBps"))
+        assertEquals(2500L,JSONObject(json).getJSONArray("months").getJSONObject(0).getLong("plannedExpenseCents"))
+    }
     @Test fun summaryPrivacyAndRecordedVsPlanned(){
         val first=LocalDate.parse("2027-01-01")
         val entry=Entry("private-fixture-id","Private fictional bill",first,10000,Direction.EXPENSE,Repeat.MONTHLY,false,"https://example.com/pay","com.example.billing")
